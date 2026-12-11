@@ -3,6 +3,7 @@
 mod adapters;
 mod damage;
 mod events;
+#[cfg(windows)]
 mod retention;
 mod storage;
 use super::*;

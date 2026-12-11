@@ -1,11 +1,16 @@
 //! The VK and modifiers of the owned window's current message. This context
 //! exists only while GPUI dispatches that message; no global keyboard hook.
+#[cfg(windows)]
 use std::cell::Cell;
+#[cfg(windows)]
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+#[cfg(windows)]
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
+#[cfg(windows)]
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,12 +22,20 @@ pub(super) struct Stroke {
     pub shift: bool,
     pub win: bool,
 }
+#[cfg(windows)]
 thread_local! { static CURRENT: Cell<Option<Stroke>> = const { Cell::new(None) }; }
 
+#[cfg(windows)]
 pub(super) fn current(down: bool) -> Option<Stroke> {
     CURRENT.get().filter(|event| event.down == down)
 }
 
+#[cfg(not(windows))]
+pub(super) fn current(_down: bool) -> Option<Stroke> {
+    None
+}
+
+#[cfg(windows)]
 pub(crate) fn install_key_context(hwnd: HWND) {
     if !unsafe { SetWindowSubclass(hwnd, Some(input_proc), 0x4152_4b49, 0) }.as_bool() {
         argus_core::diagnostics::warn(
@@ -32,13 +45,16 @@ pub(crate) fn install_key_context(hwnd: HWND) {
     }
 }
 
+#[cfg(windows)]
 struct Restore(Option<Stroke>);
+#[cfg(windows)]
 impl Drop for Restore {
     fn drop(&mut self) {
         CURRENT.set(self.0);
     }
 }
 
+#[cfg(windows)]
 unsafe extern "system" fn input_proc(
     hwnd: HWND,
     message: u32,
@@ -62,7 +78,7 @@ unsafe extern "system" fn input_proc(
     unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::{CURRENT, Stroke, current, install_key_context};
     use std::cell::RefCell;

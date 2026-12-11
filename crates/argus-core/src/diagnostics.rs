@@ -155,7 +155,9 @@ pub fn error_chain(error: &(dyn std::error::Error + 'static)) -> String {
 /// The folder of an account's profile, usually the account's name, reads
 /// `<user>`.
 pub fn path(value: &Path) -> String {
-    let own = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from);
+    let own = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(std::path::PathBuf::from);
     let value = without_account(value, own.as_deref());
     let value = value.to_string_lossy();
     let mut bounded: String = value.chars().take(2048).collect();
@@ -185,6 +187,12 @@ pub fn without_account<'a>(value: &'a Path, own: Option<&Path>) -> Cow<'a, Path>
                     .iter()
                     .any(|shared| name.eq_ignore_ascii_case(shared))
         }
+        [
+            Component::RootDir,
+            Component::Normal(home),
+            Component::Normal(_name),
+            ..,
+        ] => home.eq_ignore_ascii_case("home"),
         _ => false,
     };
     // The system profile (a service's) names no person.
@@ -197,7 +205,11 @@ pub fn without_account<'a>(value: &'a Path, own: Option<&Path>) -> Cow<'a, Path>
                     .any(|part| part.as_os_str().eq_ignore_ascii_case("system32"))
         });
     let at = if under_users {
-        3
+        if matches!(parts.first(), Some(Component::Prefix(_))) {
+            3
+        } else {
+            2
+        }
     } else if let Some(own) = own.filter(|own| {
         parts.len() >= own.len()
             && own
@@ -579,11 +591,19 @@ mod tests {
         );
         assert!(!logged.contains('\n'));
         let long = path(Path::new(&"a".repeat(3000)));
+        #[cfg(windows)]
         assert!(
             path(Path::new(
                 r"C:\Users\Someone\AppData\Local\dev.argus.taskmanager\updates"
             ))
             .contains(r"Users\\<user>\\AppData")
+        );
+        #[cfg(unix)]
+        assert!(
+            path(Path::new(
+                "/home/someone/.local/share/dev.argus.taskmanager/updates"
+            ))
+            .contains("/home/<user>/.local")
         );
         assert_eq!(
             serde_json::from_str::<String>(&long)
@@ -601,39 +621,56 @@ mod tests {
                 .to_string_lossy()
                 .into_owned()
         };
-        for (value, expected) in [
-            (
-                r"C:\Users\Someone\AppData\Local\x\settings.json",
-                r"C:\Users\<user>\AppData\Local\x\settings.json",
-            ),
-            (r"c:\users\Someone", r"c:\users\<user>"),
-            (r"\\?\D:\Users\Someone\a", r"\\?\D:\Users\<user>\a"),
-            (
-                r"C:\Users\Public\Documents\a",
-                r"C:\Users\Public\Documents\a",
-            ),
-            (
-                r"C:\Users\Default\NTUSER.DAT",
-                r"C:\Users\Default\NTUSER.DAT",
-            ),
-            (r"C:\Users", r"C:\Users"),
-            (r"C:\Program Files\Argus\a", r"C:\Program Files\Argus\a"),
-            (r"Users\Someone\a", r"Users\Someone\a"),
-        ] {
-            assert_eq!(shown(value, None), expected);
+        #[cfg(windows)]
+        {
+            for (value, expected) in [
+                (
+                    r"C:\Users\Someone\AppData\Local\x\settings.json",
+                    r"C:\Users\<user>\AppData\Local\x\settings.json",
+                ),
+                (r"c:\users\Someone", r"c:\users\<user>"),
+                (r"\\?\D:\Users\Someone\a", r"\\?\D:\Users\<user>\a"),
+                (
+                    r"C:\Users\Public\Documents\a",
+                    r"C:\Users\Public\Documents\a",
+                ),
+                (
+                    r"C:\Users\Default\NTUSER.DAT",
+                    r"C:\Users\Default\NTUSER.DAT",
+                ),
+                (r"C:\Users", r"C:\Users"),
+                (r"C:\Program Files\Argus\a", r"C:\Program Files\Argus\a"),
+                (r"Users\Someone\a", r"Users\Someone\a"),
+            ] {
+                assert_eq!(shown(value, None), expected);
+            }
+            // A profile moved off `Users`, and the system profile, which is no one's.
+            let own = Some(r"E:\Profiles\Someone");
+            assert_eq!(
+                shown(r"E:\profiles\someone\AppData\x", own),
+                r"E:\profiles\<user>\AppData\x"
+            );
+            assert_eq!(shown(r"E:\Profiles\Other\x", own), r"E:\Profiles\Other\x");
+            let system = Some(r"C:\Windows\system32\config\systemprofile");
+            assert_eq!(
+                shown(r"C:\Windows\system32\config\systemprofile\x", system),
+                r"C:\Windows\system32\config\systemprofile\x"
+            );
         }
-        // A profile moved off `Users`, and the system profile, which is no one's.
-        let own = Some(r"E:\Profiles\Someone");
-        assert_eq!(
-            shown(r"E:\profiles\someone\AppData\x", own),
-            r"E:\profiles\<user>\AppData\x"
-        );
-        assert_eq!(shown(r"E:\Profiles\Other\x", own), r"E:\Profiles\Other\x");
-        let system = Some(r"C:\Windows\system32\config\systemprofile");
-        assert_eq!(
-            shown(r"C:\Windows\system32\config\systemprofile\x", system),
-            r"C:\Windows\system32\config\systemprofile\x"
-        );
+        #[cfg(unix)]
+        {
+            assert_eq!(
+                shown("/home/someone/.config/argus/settings.json", None),
+                "/home/<user>/.config/argus/settings.json"
+            );
+            assert_eq!(shown("/home/someone", None), "/home/<user>");
+            assert_eq!(shown("/var/log/argus.log", None), "/var/log/argus.log");
+            let own = Some("/srv/users/alice");
+            assert_eq!(
+                shown("/srv/users/alice/.local/argus", own),
+                "/srv/users/<user>/.local/argus"
+            );
+        }
     }
 
     #[test]
@@ -646,7 +683,11 @@ mod tests {
             assert!(output.contains(&format!("0x{value:08x}")));
             assert!(output.contains(&format!("code={value}")));
         }
-        assert!(io(&std::io::Error::from_raw_os_error(5)).contains("PermissionDenied"));
+        #[cfg(windows)]
+        let denied_code = 5;
+        #[cfg(unix)]
+        let denied_code = libc::EACCES;
+        assert!(io(&std::io::Error::from_raw_os_error(denied_code)).contains("PermissionDenied"));
         assert!(
             !error_chain(&std::io::Error::other("C:/private --token secret")).contains("secret")
         );

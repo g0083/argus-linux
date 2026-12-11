@@ -10,15 +10,20 @@ use std::{fs::File, io::Read};
 
 use argus_core::{Snapshot, hardware::GpuPowerSource};
 use sha2::{Digest, Sha256};
+#[cfg(windows)]
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
+#[cfg(windows)]
 use windows::Win32::Security::{
     GetTokenInformation, TOKEN_ELEVATION_TYPE, TOKEN_QUERY, TokenElevationType,
     TokenElevationTypeDefault, TokenElevationTypeFull, TokenElevationTypeLimited,
 };
+#[cfg(windows)]
 use windows::Win32::System::Registry::{
     HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
 };
+#[cfg(windows)]
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+#[cfg(windows)]
 use windows::core::{PCWSTR, w};
 
 /// One line about the system Argus runs on.
@@ -44,6 +49,7 @@ pub(crate) fn windows_version() -> Option<&'static str> {
     VERSION.get_or_init(read_windows_version).as_deref()
 }
 
+#[cfg(windows)]
 fn read_windows_version() -> Option<String> {
     const KEY: PCWSTR = w!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
     let text = |name: PCWSTR| {
@@ -97,8 +103,32 @@ fn read_windows_version() -> Option<String> {
     Some(format!("{name}{release} (build {build}{ubr})"))
 }
 
+#[cfg(not(windows))]
+fn read_windows_version() -> Option<String> {
+    let text = std::fs::read_to_string("/etc/os-release").ok()?;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("PRETTY_NAME=") {
+            let trimmed = rest.trim().trim_matches('"');
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_owned());
+            }
+        }
+    }
+    Some("Linux".into())
+}
+
+#[cfg(not(windows))]
+fn token_kind() -> &'static str {
+    if argus_core::privilege::is_elevated() {
+        "root"
+    } else {
+        "uid"
+    }
+}
+
 /// Whether the account has a split token (UAC) and which half Argus runs with:
 /// it decides how the task manager replacement starts the interface.
+#[cfg(windows)]
 fn token_kind() -> &'static str {
     let mut token = HANDLE::default();
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }.is_err() {

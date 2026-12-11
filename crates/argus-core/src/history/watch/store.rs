@@ -15,10 +15,25 @@ fn open_with_share(opts: &mut OpenOptions, mode: u32, path: &Path) -> std::io::R
     {
         use std::os::windows::fs::OpenOptionsExt;
         opts.share_mode(mode);
+        opts.open(path)
     }
-    #[cfg(not(windows))]
-    let _ = mode;
-    opts.open(path)
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        let file = opts.open(path)?;
+        if mode == 1 {
+            let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+            if rc != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+        }
+        Ok(file)
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = mode;
+        opts.open(path)
+    }
 }
 
 pub const FILE_NAME: &str = "program-watch.v1.bin";
@@ -282,7 +297,11 @@ impl Store {
             Ok(file) => Self::read(file, now)
                 .map(drop)
                 .map_err(|_| std::io::ErrorKind::InvalidData.into()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound || e.raw_os_error() == Some(32) => {
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound
+                    || e.kind() == std::io::ErrorKind::WouldBlock
+                    || e.raw_os_error() == Some(32) =>
+            {
                 Ok(())
             }
             Err(e) => Err(e),

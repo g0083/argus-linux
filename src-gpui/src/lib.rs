@@ -1,8 +1,11 @@
+#[cfg(windows)]
 mod activation;
 mod admin;
 mod app_command;
 mod async_runtime;
+#[cfg(windows)]
 mod automation;
+#[cfg(windows)]
 mod autostart;
 mod catalog;
 mod commands;
@@ -15,20 +18,33 @@ mod frontend;
 mod help;
 mod hotkey;
 mod installer;
+#[cfg(windows)]
 mod instance;
+#[cfg(windows)]
 mod leftovers;
+#[cfg(not(windows))]
+mod linux_host;
+#[cfg(not(windows))]
+use linux_host::{
+    automation, autostart, instance, leftovers, memory_pressure, packaging, window_motion,
+    window_state,
+};
 mod logging;
+#[cfg(windows)]
 mod memory_pressure;
 mod native_runtime;
+#[cfg(windows)]
 mod packaging;
 mod platform;
 mod regional;
 mod restart;
 mod sampler;
 mod settings;
+#[cfg_attr(not(windows), path = "shell_linux.rs")]
 mod shell;
+#[cfg(windows)]
 mod subclass;
-#[cfg(target_os = "windows")]
+#[cfg_attr(not(target_os = "windows"), path = "system_fonts_linux.rs")]
 mod system_fonts;
 mod tasks;
 mod tray_anchor;
@@ -37,8 +53,11 @@ mod update_signature;
 mod update_state;
 mod update_transport;
 mod updater;
+#[cfg(windows)]
 mod window_motion;
+#[cfg(windows)]
 mod window_picker;
+#[cfg(windows)]
 mod window_state;
 
 include!(concat!(env!("OUT_DIR"), "/taskmgr-assets.rs"));
@@ -234,6 +253,7 @@ pub fn run() -> anyhow::Result<()> {
     settings::apply_graphics_settings(&initial_settings);
     // A test instance answers its test controls alone: the pointer of whoever
     // uses the desktop neither hovers, clicks, scrolls nor activates it.
+    #[cfg(target_os = "windows")]
     gpui_kit::gpui::set_windows_system_pointer_ignored(options.test);
     logging::init(
         paths.app_log_dir()?.join("diagnostics"),

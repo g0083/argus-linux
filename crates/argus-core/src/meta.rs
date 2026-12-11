@@ -147,6 +147,11 @@ impl MetaStore {
         store
     }
 
+    #[cfg(not(windows))]
+    pub fn new() -> Arc<Self> {
+        Self::inactive()
+    }
+
     /// Empty store without background resolver threads, for unit tests.
     pub fn inactive() -> Arc<Self> {
         let (queue, _) = mpsc::sync_channel(0);

@@ -1220,6 +1220,7 @@ impl Failure {
     }
 
     /// A Windows error's message is in the system's language; its code is not.
+    #[cfg(windows)]
     fn system(e: &windows::core::Error) -> Self {
         let code = e.code().0 as u32;
         Self::Other {
@@ -1229,10 +1230,19 @@ impl Failure {
     }
 }
 
+#[cfg(not(windows))]
+fn launch(_app: &Host, _ready: &Ready) -> Failure {
+    Failure::Other {
+        logged: "in-app installer launch unsupported on Linux".into(),
+        shown: "In-app installer updates are not yet supported on Linux.".into(),
+    }
+}
+
 /// Checks the kept installer once more and runs it as earlier releases did:
 /// passive, in update mode, relaunching Argus as the user with our own
 /// arguments (the current ones may carry a one-time task manager handshake).
 /// Exits the process when the installer started.
+#[cfg(windows)]
 fn launch(app: &Host, ready: &Ready) -> Failure {
     use std::io::Read;
     use std::os::windows::fs::OpenOptionsExt;
@@ -1327,12 +1337,14 @@ fn launch(app: &Host, ready: &Ready) -> Failure {
 /// to create symbolic links or developer mode. Closing that gap would mean
 /// starting the installer from a place the user cannot write, which only a
 /// privileged helper could provide.
+#[cfg(windows)]
 struct Held {
     _file: fs::File,
     /// The real path, in the form the shell is given.
     path: PathBuf,
 }
 
+#[cfg(windows)]
 impl Held {
     /// Holds `file`, opened by the path `opened`. Fails with
     /// ERROR_STOPPED_ON_SYMLINK where the real path passes a reparse point
@@ -1355,6 +1367,7 @@ impl Held {
 
 /// Where an open file is, every link on the way resolved: `\\?\C:\…`, or
 /// `\\?\UNC\…` on a network share.
+#[cfg(windows)]
 fn final_path(file: &fs::File) -> std::io::Result<PathBuf> {
     use std::os::windows::ffi::OsStringExt;
     use std::os::windows::io::AsRawHandle;
@@ -1389,6 +1402,7 @@ fn final_path(file: &fs::File) -> std::io::Result<PathBuf> {
 /// being renamed, not a link's target from changing. Only attributes are
 /// read, which takes no access a folder could deny and no handle that could
 /// get in another program's way.
+#[cfg(windows)]
 fn no_links_on(real: &Path) -> std::io::Result<()> {
     use std::os::windows::fs::MetadataExt;
     use windows::Win32::Storage::FileSystem::{
@@ -1408,6 +1422,7 @@ fn no_links_on(real: &Path) -> std::io::Result<()> {
 /// Whether `file` is a reparse point. One set after the file was opened,
 /// through a handle that only writes attributes (share modes do not keep
 /// that out), can make its path lead elsewhere.
+#[cfg(windows)]
 fn reparse_point(file: &fs::File) -> std::io::Result<bool> {
     use std::os::windows::fs::MetadataExt;
     use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
@@ -1418,6 +1433,7 @@ fn reparse_point(file: &fs::File) -> std::io::Result<bool> {
 /// only if that form leads to the same place (it drops the trailing dot of
 /// a folder's name, for one) and the file is still called `name`, whose
 /// type decides what the shell does with it.
+#[cfg(windows)]
 fn launch_path(real: &Path, name: &std::ffi::OsStr) -> Option<PathBuf> {
     use std::path::{Component, Prefix};
     let mut parts = real.components();
@@ -1444,6 +1460,7 @@ fn launch_path(real: &Path, name: &std::ffi::OsStr) -> Option<PathBuf> {
 }
 
 /// Why a checked installer is not started: the way to it passes a link.
+#[cfg(windows)]
 fn linked() -> std::io::Error {
     use windows::Win32::Foundation::ERROR_STOPPED_ON_SYMLINK;
     std::io::Error::from_raw_os_error(ERROR_STOPPED_ON_SYMLINK.0 as i32)

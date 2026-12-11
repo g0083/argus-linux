@@ -60,6 +60,10 @@ mod util;
 pub mod watch;
 mod webview;
 
+#[cfg(not(windows))]
+pub mod linux;
+#[cfg(not(windows))]
+pub use linux::{Collector, dump, net_process, privilege};
 #[cfg(windows)]
 pub use collector::Collector;
 pub use collector::{

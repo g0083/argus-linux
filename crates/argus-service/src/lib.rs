@@ -1,75 +1,129 @@
 //! Opt-in, per-account authorization for a fixed set of local administrative
 //! operations. Driver access is restricted to fixed, read-only sensor snapshots.
 
+#[cfg(not(windows))]
+mod stub;
+#[cfg(not(windows))]
+pub use stub::*;
+
+#[cfg(windows)]
 pub mod admin;
+#[cfg(windows)]
 mod background;
+#[cfg(windows)]
 mod cleanup;
+#[cfg(windows)]
 mod diagnostics;
+#[cfg(windows)]
 mod disk;
+#[cfg(windows)]
 pub mod driver;
+#[cfg(windows)]
 pub mod folder;
+#[cfg(windows)]
 mod handles;
+#[cfg(windows)]
 mod holders;
+#[cfg(windows)]
 mod install;
+#[cfg(windows)]
 mod layout;
+#[cfg(windows)]
 mod network;
+#[cfg(windows)]
 mod operations;
+#[cfg(windows)]
 mod owner;
+#[cfg(windows)]
 mod pe_version;
+#[cfg(windows)]
 mod pipe;
+#[cfg(windows)]
 mod pipe_server;
+#[cfg(windows)]
 mod poller;
+#[cfg(windows)]
 mod protocol;
+#[cfg(windows)]
 mod registration;
+#[cfg(windows)]
 mod security;
+#[cfg(windows)]
 mod sensors;
+#[cfg(windows)]
 mod server;
+#[cfg(windows)]
 mod snapshot;
+#[cfg(windows)]
 pub mod taskmgr;
+#[cfg(windows)]
 mod uac;
+#[cfg(windows)]
 pub mod user_pipe;
+#[cfg(windows)]
 mod util;
+#[cfg(windows)]
 mod verified;
 
+#[cfg(windows)]
 pub use admin::AdminError;
+#[cfg(windows)]
 pub use background::{NetworkClient, RuleRunner};
+#[cfg(windows)]
 pub use diagnostics::ServiceDiagnostics;
+#[cfg(windows)]
 pub use disk::DiskClient;
+#[cfg(windows)]
 pub use driver::{DriverError, ForeignDriverReason};
+#[cfg(windows)]
 pub use install::{
     Damage, ManageServiceAction, RepairAction, ServiceState, ServiceStatus, manage, status,
 };
+#[cfg(windows)]
 pub use network::NetworkFrame;
+#[cfg(windows)]
 pub use protocol::{Operation, Reply, RpcOperation};
+#[cfg(windows)]
 pub use sensors::{MAX_SENSOR_POLL, SensorClient};
+#[cfg(windows)]
 pub use util::{ServiceIssue, UnsafeReason, issue_for_path};
 
+#[cfg(windows)]
 pub const SERVICE_NAME: &str = if cfg!(debug_assertions) {
     "ArgusPrivilegedDev"
 } else {
     "ArgusPrivileged"
 };
 
+#[cfg(windows)]
 /// Whether `name` is the privileged service of either build, which only
 /// its own install and uninstall change.
 pub fn is_own_service(name: &str) -> bool {
     name.eq_ignore_ascii_case("ArgusPrivileged") || name.eq_ignore_ascii_case("ArgusPrivilegedDev")
 }
+#[cfg(windows)]
 const PIPE_NAME: &str = if cfg!(debug_assertions) {
     r"\\.\pipe\Argus.Privileged.Dev.v1"
 } else {
     r"\\.\pipe\Argus.Privileged.v1"
 };
+#[cfg(windows)]
 const SERVICE_ARG: &str = "--argus-service";
+#[cfg(windows)]
 const INSTALL_ARG: &str = "--argus-service-manage";
+#[cfg(windows)]
 /// Run by the NSIS uninstaller once the user agreed to remove the service too.
 const REMOVE_ARG: &str = "--argus-service-remove";
+#[cfg(windows)]
 /// Run by the NSIS installer after it replaced argus.exe: updates an
 /// installed service in the same elevation.
 const REFRESH_ARG: &str = "--argus-service-refresh";
+#[cfg(windows)]
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+#[cfg(windows)]
 const PROTOCOL: u32 = 13;
 
+#[cfg(windows)]
 /// Handle service/helper modes before starting the native UI, its singleton or sampler.
 pub fn run_mode() -> Option<i32> {
     let args: Vec<_> = std::env::args().skip(1).collect();
@@ -117,6 +171,7 @@ pub fn run_mode() -> Option<i32> {
     }
 }
 
+#[cfg(windows)]
 /// Uninstalls the service through the same UAC helper as the settings page,
 /// which restores the system task manager first. 0 when nothing is left
 /// installed; the uninstaller asks the user what to do otherwise.
@@ -149,6 +204,7 @@ fn remove_for_uninstall() -> i32 {
     }
 }
 
+#[cfg(windows)]
 /// The running service this host talks to, verified and pinned for as long
 /// as the cache keeps it (`verified`). Wired here, so that the cache does
 /// not name the installation whose check it runs.
@@ -157,6 +213,7 @@ pub(crate) fn service() -> &'static verified::VerifiedService {
     SERVICE.get_or_init(|| verified::VerifiedService::new(verified::TTL, install::running_pid))
 }
 
+#[cfg(windows)]
 /// Handle queries are read-only, so a failed service query can safely fall
 /// back to the current account. Keep its failure visible with partial results.
 pub fn find_handle_lockers(paths: Vec<String>) -> argus_core::handles::HandleReport {
@@ -193,6 +250,7 @@ pub fn find_handle_lockers(paths: Vec<String>) -> argus_core::handles::HandleRep
     report
 }
 
+#[cfg(windows)]
 /// Why handles were scanned locally rather than by the service.
 enum Fallback {
     NoService,
@@ -206,6 +264,7 @@ enum Fallback {
     ServiceFailed(Box<argus_core::handles::HandleFailure>),
 }
 
+#[cfg(windows)]
 impl Fallback {
     /// The structured failure for a local scan that ended with `local`.
     fn error(
@@ -237,6 +296,7 @@ impl Fallback {
     }
 }
 
+#[cfg(windows)]
 /// On-demand disk reads reuse only an already-running, authenticated service.
 /// Basic identity and NVMe data remain available without it.
 pub fn disk_details(index: u32) -> argus_core::hardware::disk_details::DiskDetails {
@@ -266,6 +326,7 @@ pub fn disk_details(index: u32) -> argus_core::hardware::disk_details::DiskDetai
     local
 }
 
+#[cfg(windows)]
 /// None means no service is installed. Once connected, never retry a mutation
 /// locally: a lost reply does not tell us whether the operation already ran.
 pub fn request(operation: Operation) -> Result<Option<Reply>, ServiceIssue> {
@@ -277,6 +338,7 @@ pub fn request(operation: Operation) -> Result<Option<Reply>, ServiceIssue> {
     .map_err(|code| util::issue(code, install_dir.as_deref()))
 }
 
+#[cfg(windows)]
 /// How the privileged service took an operation of the host.
 pub enum Routed {
     /// No service runs for this account: the host acts with its own rights.
@@ -288,6 +350,7 @@ pub enum Routed {
     Replied(Box<Reply>),
 }
 
+#[cfg(windows)]
 /// Like `request`, telling an outdated service from a failed one. The only
 /// error after which the host may still act itself is `Outdated`.
 pub fn route(operation: Operation) -> Result<Routed, ServiceIssue> {
@@ -300,6 +363,7 @@ pub fn route(operation: Operation) -> Result<Routed, ServiceIssue> {
     }
 }
 
+#[cfg(windows)]
 /// What went wrong according to `status`, in fixed words for the diagnostic
 /// log. None without an error, and when the only one is that another account
 /// owns the service, which the log says anyway.
@@ -310,6 +374,7 @@ pub fn status_issue(status: &ServiceStatus) -> Option<std::borrow::Cow<'static, 
     }
 }
 
+#[cfg(windows)]
 #[cfg(test)]
 mod tests {
     use super::*;

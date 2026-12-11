@@ -35,11 +35,32 @@ fn lock_directory(dir: &Path) -> io::Result<fs::File> {
         .custom_flags(FILE_FLAG_DELETE_ON_CLOSE.0)
         .open(path)
 }
-#[cfg(not(windows))]
+#[cfg(unix)]
+fn lock_directory(dir: &Path) -> io::Result<fs::File> {
+    use std::os::unix::io::AsRawFd;
+    let path = dir.join(".argus-history-maintenance.lock");
+    if let Ok(existing) = fs::symlink_metadata(&path)
+        && (!existing.file_type().is_file() || existing.len() != 0)
+    {
+        return Err(invalid());
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)?;
+    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(file)
+}
+#[cfg(not(any(windows, unix)))]
 fn lock_directory(_dir: &Path) -> io::Result<fs::File> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
-        "history directory lease is only supported on Windows",
+        "history directory lease is only supported on Windows and Unix",
     ))
 }
 pub(super) fn today() -> i64 {

@@ -598,7 +598,7 @@ fn get_size(data: &[u8], at: usize) -> usize {
     usize::from_le_bytes(data[at..at + size_of::<usize>()].try_into().unwrap())
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
 

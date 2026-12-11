@@ -367,6 +367,7 @@ name = "argus-core"
 version = "0.8.0"
 dependencies = [
  "arc-swap",
+ "libc",
  "log",
  "miniz_oxide 0.9.1",
  "png",

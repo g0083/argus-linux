@@ -15,6 +15,7 @@ use std::sync::{LazyLock, Mutex};
 use serde::{Deserialize, Serialize};
 
 mod input;
+#[cfg(windows)]
 pub(crate) use input::install_key_context;
 
 pub(crate) fn recording_key(down: bool) -> Option<(&'static str, [bool; 4])> {
@@ -54,6 +55,7 @@ static TABLE: LazyLock<Table> = LazyLock::new(|| {
 /// Maps the active keyboard layout's character back to RegisterHotKey's VK.
 /// The UI receives characters, so US punctuation tables would misrecord AZERTY
 /// digits, German OEM keys and Cyrillic letters.
+#[cfg(windows)]
 pub(crate) fn character_key(text: &str) -> Option<(String, bool)> {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_SHIFT, VkKeyScanW};
     let mut chars = text.chars();
@@ -78,6 +80,12 @@ pub(crate) fn character_key(text: &str) -> Option<(String, bool)> {
     Some((code, shifted))
 }
 
+#[cfg(not(windows))]
+pub(crate) fn character_key(_text: &str) -> Option<(String, bool)> {
+    None
+}
+
+#[cfg(windows)]
 fn layout_key(mapped: i16) -> Option<(String, bool)> {
     if mapped == -1 {
         return None;
@@ -92,6 +100,7 @@ fn layout_key(mapped: i16) -> Option<(String, bool)> {
 }
 
 /// A printable VK label from the current layout; stored accelerator codes stay stable.
+#[cfg(windows)]
 pub(crate) fn character_label(code: &str) -> Option<String> {
     use windows::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VK_TO_CHAR, MapVirtualKeyW};
     let key = TABLE.keys.iter().find(|key| key.code == code)?;
@@ -101,6 +110,12 @@ pub(crate) fn character_label(code: &str) -> Option<String> {
     mapped_label(unsafe { MapVirtualKeyW(key.vk as u32, MAPVK_VK_TO_CHAR) })
 }
 
+#[cfg(not(windows))]
+pub(crate) fn character_label(_code: &str) -> Option<String> {
+    None
+}
+
+#[cfg(windows)]
 fn mapped_label(mapped: u32) -> Option<String> {
     // The high bit marks a dead key; the low word still names its printed glyph.
     char::from_u32(mapped & 0xffff)

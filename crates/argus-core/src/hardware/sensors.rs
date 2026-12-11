@@ -862,7 +862,7 @@ impl super::Hardware {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::super::CpuThread;
     use super::*;

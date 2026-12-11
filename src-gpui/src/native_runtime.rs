@@ -15,6 +15,7 @@ use std::{
     },
 };
 pub use url::Url;
+#[cfg(windows)]
 use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
 
 pub type Result<T> = anyhow::Result<T>;
@@ -60,10 +61,48 @@ impl Paths {
         .join(&self.id))
     }
     pub fn app_config_dir(&self) -> Result<PathBuf> {
-        self.directory("APPDATA")
+        #[cfg(windows)]
+        {
+            self.directory("APPDATA")
+        }
+        #[cfg(not(windows))]
+        {
+            if self.id.starts_with("dev.argus.taskmanager.test.")
+                && let Some(root) =
+                    std::env::var_os(TEST_DATA_ROOT).filter(|root| !root.is_empty())
+            {
+                return Ok(PathBuf::from(root).join("config").join(&self.id));
+            }
+            if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+                return Ok(PathBuf::from(xdg).join(&self.id));
+            }
+            let home = std::env::var_os("HOME")
+                .filter(|v| !v.is_empty())
+                .ok_or_else(|| anyhow::anyhow!("HOME directory unavailable"))?;
+            Ok(PathBuf::from(home).join(".config").join(&self.id))
+        }
     }
     pub fn app_local_data_dir(&self) -> Result<PathBuf> {
-        self.directory("LOCALAPPDATA")
+        #[cfg(windows)]
+        {
+            self.directory("LOCALAPPDATA")
+        }
+        #[cfg(not(windows))]
+        {
+            if self.id.starts_with("dev.argus.taskmanager.test.")
+                && let Some(root) =
+                    std::env::var_os(TEST_DATA_ROOT).filter(|root| !root.is_empty())
+            {
+                return Ok(PathBuf::from(root).join("data").join(&self.id));
+            }
+            if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+                return Ok(PathBuf::from(xdg).join(&self.id));
+            }
+            let home = std::env::var_os("HOME")
+                .filter(|v| !v.is_empty())
+                .ok_or_else(|| anyhow::anyhow!("HOME directory unavailable"))?;
+            Ok(PathBuf::from(home).join(".local/share").join(&self.id))
+        }
     }
     pub fn app_log_dir(&self) -> Result<PathBuf> {
         Ok(self.app_local_data_dir()?.join("logs"))
@@ -337,16 +376,24 @@ impl HostServices {
     pub fn set_instance_hwnd(&self, hwnd: isize) {
         self.0.instance_hwnd.store(hwnd, Ordering::Release);
     }
+    #[cfg(windows)]
     pub fn take_instance_hwnd(&self) -> Option<HWND> {
         let value = self.0.instance_hwnd.swap(0, Ordering::AcqRel);
         (value != 0).then_some(HWND(value as _))
     }
+    #[cfg(windows)]
     pub fn bind_window(&self, hwnd: HWND) {
         self.0.hwnd.store(hwnd.0 as isize, Ordering::Release);
     }
+    #[cfg(windows)]
     pub fn hwnd(&self) -> Option<HWND> {
         let value = self.0.hwnd.load(Ordering::Acquire);
         (value != 0).then_some(HWND(value as _))
+    }
+    #[cfg(not(windows))]
+    pub fn hwnd(&self) -> Option<isize> {
+        let value = self.0.hwnd.load(Ordering::Acquire);
+        (value != 0).then_some(value)
     }
     pub fn get_window(&self, label: &str) -> Option<NativeWindow> {
         (label == "main" && self.0.hwnd.load(Ordering::Acquire) != 0)
@@ -392,6 +439,7 @@ pub struct NativeWindow {
 }
 impl NativeWindow {
     /// GPUI defers hidden-window placement until activation. Size it without showing or activating it.
+    #[cfg(windows)]
     pub fn prepare_hidden_size(&self, width: f32, height: f32) -> Result<()> {
         use windows::Win32::{Foundation::RECT, UI::HiDpi::GetDpiForWindow};
         unsafe {
@@ -413,30 +461,59 @@ impl NativeWindow {
         }
         Ok(())
     }
+    #[cfg(not(windows))]
+    pub fn prepare_hidden_size(&self, _width: f32, _height: f32) -> Result<()> {
+        Ok(())
+    }
+    #[cfg(windows)]
     pub fn hwnd(&self) -> Result<HWND> {
         let value = self.host.0.hwnd.load(Ordering::Acquire);
         anyhow::ensure!(value != 0, "window unavailable");
         Ok(HWND(value as _))
+    }
+    #[cfg(not(windows))]
+    pub fn hwnd(&self) -> Result<isize> {
+        Ok(self.host.0.hwnd.load(Ordering::Acquire))
     }
     pub fn app_handle(&self) -> &Host {
         &self.host
     }
 
     pub fn is_visible(&self) -> Result<bool> {
-        Ok(unsafe { IsWindowVisible(self.hwnd()?).as_bool() })
+        #[cfg(windows)]
+        {
+            Ok(unsafe { IsWindowVisible(self.hwnd()?).as_bool() })
+        }
+        #[cfg(not(windows))]
+        {
+            Ok(true)
+        }
     }
     pub fn is_minimized(&self) -> Result<bool> {
-        Ok(unsafe { IsIconic(self.hwnd()?).as_bool() })
+        #[cfg(windows)]
+        {
+            Ok(unsafe { IsIconic(self.hwnd()?).as_bool() })
+        }
+        #[cfg(not(windows))]
+        {
+            Ok(false)
+        }
     }
 
     pub fn set_title(&self, title: &str) -> Result<()> {
-        let text: Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
-        unsafe {
-            SetWindowTextW(self.hwnd()?, windows::core::PCWSTR(text.as_ptr()))?;
+        #[cfg(windows)]
+        {
+            let text: Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
+            unsafe {
+                SetWindowTextW(self.hwnd()?, windows::core::PCWSTR(text.as_ptr()))?;
+            }
         }
+        #[cfg(not(windows))]
+        let _ = title;
         Ok(())
     }
     pub fn set_focus(&self) -> Result<()> {
+        #[cfg(windows)]
         crate::activation::focus(self.hwnd()?);
         Ok(())
     }

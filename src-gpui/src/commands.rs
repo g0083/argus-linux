@@ -136,7 +136,14 @@ impl ShellPort for HostShellPort<'_> {
     }
 
     fn windows_system_pointer_ignored(&self) -> bool {
-        gpui_kit::gpui::windows_system_pointer_ignored()
+        #[cfg(target_os = "windows")]
+        {
+            gpui_kit::gpui::windows_system_pointer_ignored()
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            false
+        }
     }
 }
 

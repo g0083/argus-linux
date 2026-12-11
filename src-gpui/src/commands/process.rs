@@ -21,10 +21,16 @@ pub fn run_task(
     app: &Host,
     options: crate::tasks::TaskOptions,
 ) -> Result<(), crate::tasks::TaskError> {
+    #[cfg(windows)]
     let owner = app
         .get_window("main")
         .and_then(|w| w.hwnd().ok())
         .map_or(0, |h| h.0 as usize);
+    #[cfg(not(windows))]
+    let owner = {
+        let _ = app;
+        0usize
+    };
     crate::tasks::launch_with(owner, options)
 }
 
@@ -32,10 +38,16 @@ pub fn run_task(
 /// accounts" does. Started with the desktop's rights also when Argus is
 /// elevated: Control Panel asks for elevation where a change needs it.
 pub fn open_user_accounts(app: &Host) -> Result<(), crate::tasks::TaskError> {
+    #[cfg(windows)]
     let owner = app
         .get_window("main")
         .and_then(|w| w.hwnd().ok())
         .map_or(0, |h| h.0 as usize);
+    #[cfg(not(windows))]
+    let owner = {
+        let _ = app;
+        0usize
+    };
     crate::tasks::launch(
         owner,
         "control.exe /name Microsoft.UserAccounts".into(),

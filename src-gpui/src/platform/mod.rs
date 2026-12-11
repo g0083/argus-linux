@@ -8,6 +8,11 @@ mod windows;
 #[cfg(target_os = "windows")]
 pub(crate) use windows::*;
 
+#[cfg(not(target_os = "windows"))]
+mod linux;
+#[cfg(not(target_os = "windows"))]
+pub(crate) use linux::*;
+
 /// Registers platform-specific collation and regional format providers with
 /// `argus_view_logic`.
 pub(crate) fn register_view_providers() {
