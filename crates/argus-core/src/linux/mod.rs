@@ -4,6 +4,11 @@
 //! processes, CPU/memory/disk/network/battery hardware telemetry, and basic
 //! hwmon/RAPL sensors.
 
+pub mod actions;
+pub mod connections;
+pub mod details;
+pub mod filelock;
+mod gpu;
 mod hardware;
 mod process;
 mod system;
@@ -11,6 +16,7 @@ mod system;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+pub use gpu::LinuxGpuTracker;
 pub use hardware::LinuxHardwareSource;
 pub use process::LinuxProcessSource;
 pub use system::LinuxSystemSource;
@@ -21,16 +27,17 @@ use crate::meta::MetaStore;
 
 #[derive(Default)]
 pub struct LinuxGpuSource {
+    tracker: LinuxGpuTracker,
     unknown: HashSet<u64>,
 }
 
 impl GpuSource for LinuxGpuSource {
     fn sample(&mut self) -> HashMap<u32, ProcessGpu> {
-        HashMap::new()
+        self.tracker.sample_process_gpu()
     }
 
     fn memory_available(&self) -> [bool; 2] {
-        [false, false]
+        [self.tracker.has_nvml(), false]
     }
 
     fn unknown_adapters(&self) -> &HashSet<u64> {
@@ -159,7 +166,7 @@ mod tests {
         assert!(second.seq > first.seq);
 
         println!(
-            "LIVE SNAPSHOT: cpu={:.1}% ({} logical, {} cores, {}), mem={}/{} MiB, procs={}, disks={}, nics={}, batteries={}",
+            "LIVE SNAPSHOT: cpu={:.1}% ({} logical, {} cores, {}), mem={}/{} MiB, procs={}, disks={}, nics={}, gpus={}, batteries={}",
             second.system.cpu,
             second.hardware.cpu.logical,
             second.hardware.cpu.cores,
@@ -169,7 +176,89 @@ mod tests {
             second.processes.len(),
             second.hardware.disks.len(),
             second.hardware.nics.len(),
+            second.hardware.gpus.len(),
             second.hardware.batteries.len(),
         );
+        for g in &second.hardware.gpus {
+            println!(
+                "  GPU [{}]: {} | util={:.0}% | vram={}/{} MiB | temp={:?}C | power={:?}W | clk={:?}MHz",
+                g.info.id,
+                g.info.name,
+                g.util,
+                g.dedicated_used / (1024 * 1024),
+                g.info.dedicated_total / (1024 * 1024),
+                g.temperature,
+                g.board_power,
+                g.clock_mhz,
+            );
+        }
+        if let Some(s) = &second.hardware.cpu_sensors {
+            println!(
+                "  CPU SENSORS: pkg={:?}C | cores={} | fans={}",
+                s.package_celsius,
+                s.core_temperatures.len(),
+                s.board_fans.len(),
+            );
+        }
+    }
+
+    #[test]
+    fn linux_details_connections_and_filelock_work() {
+        let self_pid = std::process::id();
+        let det = details::query_instance(self_pid, crate::identity::ProcessBirthMs::PENDING, None);
+        assert_eq!(det.pid, self_pid);
+        assert!(det.accessible);
+        assert!(det.user.is_some());
+        assert!(det.priority_class.is_some());
+
+        let conns = connections::list();
+        // Verify parser runs cleanly; on a live desktop there are usually listening sockets.
+        for c in &conns {
+            assert!(c.protocol == "tcp" || c.protocol == "udp");
+            assert!(!c.local_address.is_empty());
+        }
+
+        // Open a temporary file and verify filelock::find_lockers detects our own PID.
+        let tmp_path = std::env::temp_dir().join(format!("argus_filelock_test_{self_pid}.tmp"));
+        let _file = std::fs::File::create(&tmp_path).expect("create temp file");
+        let report = filelock::find_lockers(&[tmp_path.to_string_lossy().into_owned()])
+            .expect("find_lockers");
+        assert!(
+            report.lockers.iter().any(|l| l.pid == self_pid),
+            "expected self_pid {self_pid} in lockers: {:?}",
+            report.lockers
+        );
+        drop(_file);
+        let _ = std::fs::remove_file(&tmp_path);
+    }
+
+    #[test]
+    fn linux_process_control_spawns_and_terminates_child() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn sleep");
+        let pid = child.id();
+
+        // Suspend and resume
+        actions::set_suspended(pid, crate::identity::ProcessBirthMs::PENDING, true)
+            .expect("SIGSTOP child");
+        actions::set_suspended(pid, crate::identity::ProcessBirthMs::PENDING, false)
+            .expect("SIGCONT child");
+
+        // Lower priority (unprivileged users can increase nice value)
+        let eff = actions::set_priority(
+            pid,
+            crate::identity::ProcessBirthMs::PENDING,
+            crate::actions::Priority::BelowNormal,
+        )
+        .expect("set_priority BelowNormal");
+        assert_eq!(eff, crate::actions::Priority::BelowNormal);
+
+        // Terminate child
+        actions::terminate(pid, crate::identity::ProcessBirthMs::PENDING, false)
+            .expect("SIGTERM child");
+        let status = child.wait().expect("wait child");
+        assert!(!status.success());
     }
 }

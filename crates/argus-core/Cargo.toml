@@ -22,3 +22,6 @@ windows = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nvml-wrapper = "0.10"

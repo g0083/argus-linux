@@ -17,7 +17,9 @@ use argus_core::app_windows::WindowAction;
 #[cfg(windows)]
 use argus_core::connections;
 use argus_core::connections::Connection;
-use argus_core::details::{self, ProcessDetails};
+#[cfg(windows)]
+use argus_core::details;
+use argus_core::details::ProcessDetails;
 #[cfg(windows)]
 use argus_core::filelock;
 use argus_core::filelock::LockReport;
@@ -203,9 +205,7 @@ pub fn process_details_instance(
     }
     #[cfg(not(windows))]
     {
-        let _ = (pid, create_time, path);
-        let _ = details::ProcessDetails::default();
-        ProcessDetails::default()
+        argus_core::linux::details::query_instance(pid, create_time, path.as_deref())
     }
 }
 
@@ -380,8 +380,8 @@ fn terminate_local(
     }
     #[cfg(not(windows))]
     {
-        let _ = (pid, create_time, force, quiet_denied);
-        unsupported()
+        let _ = quiet_denied;
+        argus_core::linux::actions::terminate(pid, create_time, force)
     }
 }
 
@@ -501,8 +501,9 @@ pub fn kill_process_tree(
     };
     #[cfg(not(windows))]
     let result = {
-        let _ = (elevated, router, pid, create_time);
-        unsupported().map_err(AppActionError::from)
+        let _ = (elevated, router);
+        argus_core::linux::actions::terminate_tree(pid, ProcessBirthMs::from_raw(create_time))
+            .map_err(AppActionError::from)
     };
     sampler.send(Control::Refresh);
     result
@@ -536,8 +537,7 @@ pub fn set_priority(
             }
             #[cfg(not(windows))]
             {
-                let _ = (pid, create_time, priority);
-                unsupported()
+                argus_core::linux::actions::set_priority(pid, create_time, priority)
             }
         },
     );
@@ -570,8 +570,7 @@ pub fn set_efficiency_mode(
             }
             #[cfg(not(windows))]
             {
-                let _ = (pid, create_time, on);
-                unsupported()
+                argus_core::linux::actions::set_efficiency_mode(pid, create_time, on)
             }
         },
     );
@@ -672,8 +671,7 @@ pub fn set_suspended(
             }
             #[cfg(not(windows))]
             {
-                let _ = (pid, create_time, suspend);
-                unsupported()
+                argus_core::linux::actions::set_suspended(pid, create_time, suspend)
             }
         },
     );
@@ -1662,7 +1660,7 @@ pub fn list_connections() -> Vec<Connection> {
     }
     #[cfg(not(windows))]
     {
-        Vec::new()
+        argus_core::linux::connections::list()
     }
 }
 
@@ -1705,7 +1703,7 @@ pub fn find_lockers(
     #[cfg(windows)]
     let base = filelock::find_lockers(&paths);
     #[cfg(not(windows))]
-    let base = unsupported();
+    let base = argus_core::linux::filelock::find_lockers(&paths);
     action_result(
         "find file locks",
         "Restart Manager and handle scan",

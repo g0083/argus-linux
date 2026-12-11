@@ -14,9 +14,11 @@ use std::time::Instant;
 use crate::collector::HardwareSource;
 use crate::gpu_process::GpuAdapters;
 use crate::hardware::{
-    BatteryInfo, BatteryStats, CpuInfo, CpuPower, CpuThread, DiskInfo, DiskStats, Hardware,
-    MemoryInfo, NicInfo, NicStats,
+    BatteryInfo, BatteryStats, CoreTemperature, CpuFanReading, CpuInfo, CpuPower, CpuSensors,
+    CpuThread, DiskInfo, DiskStats, Hardware, MemoryInfo, NicInfo, NicStats, SensorState,
 };
+
+use super::gpu::LinuxGpuTracker;
 
 fn read_trimmed(path: impl AsRef<Path>) -> Option<String> {
     fs::read_to_string(path)
@@ -504,9 +506,147 @@ fn read_rapl_package_uj() -> Option<u64> {
     read_u64(base.join("energy_uj"))
 }
 
+fn read_hwmon_cpu_sensors(package_watts: Option<f32>) -> Option<CpuSensors> {
+    let Ok(entries) = fs::read_dir("/sys/class/hwmon") else {
+        return None;
+    };
+
+    let mut package_celsius: Option<f32> = None;
+    let mut control_celsius: Option<f32> = None;
+    let mut acpi_fallback_celsius: Option<f32> = None;
+    let mut core_temperatures: Vec<CoreTemperature> = Vec::new();
+    let mut board_fans: Vec<CpuFanReading> = Vec::new();
+    let mut board_sensor: Option<String> = None;
+    let mut fan_channel: u8 = 0;
+
+    let mut dirs: Vec<std::path::PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    dirs.sort();
+
+    for dir in dirs {
+        let name = read_trimmed(dir.join("name")).unwrap_or_default();
+        let lower = name.to_ascii_lowercase();
+
+        let is_cpu_temp = matches!(
+            lower.as_str(),
+            "coretemp" | "k10temp" | "zenpower" | "cpu_thermal" | "soc_thermal"
+        );
+        let is_acpi = lower == "acpitz";
+
+        if is_cpu_temp || is_acpi {
+            if let Ok(files) = fs::read_dir(&dir) {
+                let mut temp_indices: Vec<u32> = Vec::new();
+                for f in files.flatten() {
+                    if let Ok(fname) = f.file_name().into_string() {
+                        if let Some(rest) = fname
+                            .strip_prefix("temp")
+                            .and_then(|s| s.strip_suffix("_input"))
+                        {
+                            if let Ok(idx) = rest.parse::<u32>() {
+                                temp_indices.push(idx);
+                            }
+                        }
+                    }
+                }
+                temp_indices.sort_unstable();
+
+                for idx in temp_indices {
+                    let Some(milli_c) = read_u64(dir.join(format!("temp{idx}_input"))) else {
+                        continue;
+                    };
+                    let celsius = milli_c as f32 / 1000.0;
+                    if !(0.0..=150.0).contains(&celsius) {
+                        continue;
+                    }
+                    let label = read_trimmed(dir.join(format!("temp{idx}_label")))
+                        .unwrap_or_default();
+                    let label_lower = label.to_ascii_lowercase();
+
+                    if is_acpi {
+                        if acpi_fallback_celsius.is_none() {
+                            acpi_fallback_celsius = Some(celsius);
+                        }
+                        continue;
+                    }
+
+                    if label_lower.starts_with("package")
+                        || label_lower == "tdie"
+                        || (label_lower.is_empty() && package_celsius.is_none())
+                    {
+                        package_celsius = Some(celsius);
+                    } else if label_lower == "tctl" {
+                        control_celsius = Some(celsius);
+                    } else if let Some(core_str) = label_lower.strip_prefix("core ") {
+                        if let Ok(core_idx) = core_str.trim().parse::<u32>() {
+                            core_temperatures.push(CoreTemperature {
+                                group: 0,
+                                processor: core_idx.min(u8::MAX as u32) as u8,
+                                celsius,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        // Collect fan RPM readings from any hwmon chip exposing fan*_input.
+        if let Ok(files) = fs::read_dir(&dir) {
+            let mut fan_indices: Vec<u32> = Vec::new();
+            for f in files.flatten() {
+                if let Ok(fname) = f.file_name().into_string() {
+                    if let Some(rest) = fname
+                        .strip_prefix("fan")
+                        .and_then(|s| s.strip_suffix("_input"))
+                    {
+                        if let Ok(idx) = rest.parse::<u32>() {
+                            fan_indices.push(idx);
+                        }
+                    }
+                }
+            }
+            fan_indices.sort_unstable();
+            for idx in fan_indices {
+                if let Some(rpm) = read_u64(dir.join(format!("fan{idx}_input"))) {
+                    if rpm > 0 && rpm <= 20_000 {
+                        if board_sensor.is_none() && !name.is_empty() {
+                            board_sensor = Some(name.clone());
+                        }
+                        board_fans.push(CpuFanReading {
+                            channel: fan_channel,
+                            rpm: rpm as f32,
+                        });
+                        fan_channel = fan_channel.saturating_add(1);
+                    }
+                }
+            }
+        }
+    }
+
+    let pkg = package_celsius.or(acpi_fallback_celsius);
+    if pkg.is_none()
+        && control_celsius.is_none()
+        && core_temperatures.is_empty()
+        && board_fans.is_empty()
+        && package_watts.is_none()
+    {
+        return None;
+    }
+
+    Some(CpuSensors {
+        state: SensorState::Ready,
+        package_celsius: pkg,
+        control_celsius,
+        core_temperatures,
+        package_watts,
+        board_sensor,
+        board_fans,
+        ..CpuSensors::default()
+    })
+}
+
 pub struct LinuxHardwareSource {
     cpu: Arc<CpuInfo>,
     memory: Arc<MemoryInfo>,
+    gpu: LinuxGpuTracker,
     prev_instant: Option<Instant>,
     prev_disks: HashMap<String, DiskSample>,
     prev_nics: HashMap<String, NetBytes>,
@@ -518,6 +658,7 @@ impl LinuxHardwareSource {
         Self {
             cpu: Arc::new(read_cpu_info()),
             memory: Arc::new(read_memory_info()),
+            gpu: LinuxGpuTracker::new(),
             prev_instant: None,
             prev_disks: HashMap::new(),
             prev_nics: HashMap::new(),
@@ -713,6 +854,9 @@ impl HardwareSource for LinuxHardwareSource {
             self.prev_rapl_uj = Some(cur_uj);
         }
 
+        let gpus = self.gpu.sample_gpus();
+        let cpu_sensors = read_hwmon_cpu_sensors(power.package);
+
         self.prev_instant = Some(now);
 
         Hardware {
@@ -720,9 +864,11 @@ impl HardwareSource for LinuxHardwareSource {
             cpu_mhz,
             core_mhz,
             power,
+            cpu_sensors,
             memory: self.memory.clone(),
             disks,
             nics,
+            gpus,
             batteries,
             ..Hardware::default()
         }
