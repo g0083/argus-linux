@@ -1,0 +1,59 @@
+name: Linux CI
+
+on:
+  push:
+    branches:
+      - main
+      - feat/linux-port
+  pull_request:
+    branches:
+      - main
+      - feat/linux-port
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux-build-and-test:
+    name: Build & Test (Ubuntu 24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Linux GUI system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential pkg-config clang \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libwayland-dev libvulkan-dev \
+            libfontconfig1-dev libfreetype-dev \
+            libasound2-dev libssl-dev
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test argus-core
+        run: cargo test --lib -p argus-core --locked
+
+      - name: Check argus-service and argus-app
+        run: |
+          cargo check -p argus-service --locked
+          cargo check -p argus-app --locked
+
+      - name: Build argus (GPUI Linux)
+        run: cargo build -p argus --locked
