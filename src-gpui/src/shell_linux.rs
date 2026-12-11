@@ -70,9 +70,24 @@ pub fn dark(theme: Theme) -> bool {
         Theme::Light => false,
         Theme::Dark => true,
         Theme::System => {
-            // Best-effort Linux dark theme hint; default to dark.
+            if let Ok(output) = std::process::Command::new("gsettings")
+                .args(["get", "org.gnome.desktop.interface", "color-scheme"])
+                .output()
+                && output.status.success()
+            {
+                let stdout = String::from_utf8_lossy(&output.stdout).to_ascii_lowercase();
+                if stdout.contains("prefer-dark") {
+                    return true;
+                }
+                if stdout.contains("prefer-light") || stdout.contains("default") {
+                    return false;
+                }
+            }
             if let Ok(gtk) = std::env::var("GTK_THEME") {
                 let lower = gtk.to_ascii_lowercase();
+                if lower.contains("dark") {
+                    return true;
+                }
                 if lower.contains("light") {
                     return false;
                 }

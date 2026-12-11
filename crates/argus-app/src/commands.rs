@@ -1444,7 +1444,7 @@ pub fn list_services(services: &ServiceCatalog) -> Result<Vec<ServiceInfo>, AppA
     #[cfg(not(windows))]
     let raw = {
         let _ = services;
-        unsupported()
+        argus_core::linux::services::list()
     };
     action_result(
         "list Windows services",
@@ -1480,8 +1480,8 @@ pub fn control_service(
             }
             #[cfg(not(windows))]
             {
-                let _ = (services, &name, action);
-                unsupported()
+                let _ = services;
+                argus_core::linux::services::control(&name, action)
             }
         },
     );
@@ -1515,8 +1515,8 @@ pub fn set_service_start_type(
             }
             #[cfg(not(windows))]
             {
-                let _ = (services, &name, start_type);
-                unsupported()
+                let _ = services;
+                argus_core::linux::services::set_start_type(&name, start_type)
             }
         },
     )
@@ -1615,7 +1615,7 @@ pub fn list_startup(meta: &argus_core::MetaStore) -> Vec<StartupItem> {
     #[cfg(not(windows))]
     {
         let _ = meta;
-        Vec::new()
+        argus_core::linux::startup::list()
     }
 }
 
@@ -1623,10 +1623,7 @@ pub fn set_startup_enabled(id: String, enabled: bool) -> Result<(), AppActionErr
     #[cfg(windows)]
     let raw = startup::set_enabled(&id, enabled);
     #[cfg(not(windows))]
-    let raw = {
-        let _ = (id, enabled);
-        unsupported()
-    };
+    let raw = argus_core::linux::startup::set_enabled(&id, enabled);
     action_result(
         if enabled {
             "enable startup item"
@@ -1642,10 +1639,7 @@ pub fn delete_startup_item(id: String) -> Result<(), AppActionError> {
     #[cfg(windows)]
     let raw = startup::delete(&id);
     #[cfg(not(windows))]
-    let raw = {
-        let _ = id;
-        unsupported()
-    };
+    let raw = argus_core::linux::startup::delete(&id);
     action_result(
         "delete startup item",
         "local",

@@ -11,6 +11,8 @@ pub mod filelock;
 mod gpu;
 mod hardware;
 mod process;
+pub mod services;
+pub mod startup;
 mod system;
 
 use std::collections::{HashMap, HashSet};
@@ -260,5 +262,22 @@ mod tests {
             .expect("SIGTERM child");
         let status = child.wait().expect("wait child");
         assert!(!status.success());
+    }
+
+    #[test]
+    fn linux_services_and_startup_enumerate() {
+        let startup_items = startup::list();
+        eprintln!("STARTUP ITEMS: {}", startup_items.len());
+        for item in startup_items.iter().take(3) {
+            eprintln!("  startup: {} [{}] enabled={}", item.name, item.location, item.enabled);
+        }
+
+        if let Ok(svcs) = services::list() {
+            eprintln!("SYSTEMD SERVICES: {}", svcs.len());
+            assert!(!svcs.is_empty(), "expected systemd services on Ubuntu");
+            let running = svcs.iter().filter(|s| s.state == "running").count();
+            eprintln!("  running services: {running}");
+            assert!(running > 0);
+        }
     }
 }

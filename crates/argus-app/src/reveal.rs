@@ -123,8 +123,20 @@ fn helper_path(mut args: impl Iterator<Item = OsString>) -> Option<Option<String
 }
 
 #[cfg(not(windows))]
-pub fn reveal(_path: &str) -> std::io::Result<()> {
-    Err(std::io::ErrorKind::Unsupported.into())
+pub fn reveal(path: &str) -> std::io::Result<()> {
+    let p = std::path::Path::new(path);
+    let target = if p.is_dir() {
+        p
+    } else {
+        p.parent().unwrap_or(p)
+    };
+    std::process::Command::new("xdg-open")
+        .arg(target)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
 }
 
 #[cfg(not(windows))]

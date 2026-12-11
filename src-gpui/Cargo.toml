@@ -40,6 +40,9 @@ time = { version = "0.3", features = ["parsing", "local-offset"] }
 rfd = "0.18"
 tempfile = "3"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(windows)'.dependencies]
 windows.workspace = true
 # `#[implement]` (the taskbar monitor's DirectWrite text renderer) names it.

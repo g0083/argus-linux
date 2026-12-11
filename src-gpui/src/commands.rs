@@ -78,11 +78,25 @@ impl ShellPort for HostShellPort<'_> {
     }
 
     fn open_services_console(&self) -> Result<(), String> {
-        std::process::Command::new("mmc.exe")
-            .arg("services.msc")
-            .spawn()
-            .map(|_| ())
-            .map_err(|e| os_message::io_error(&e))
+        #[cfg(windows)]
+        {
+            std::process::Command::new("mmc.exe")
+                .arg("services.msc")
+                .spawn()
+                .map(|_| ())
+                .map_err(|e| os_message::io_error(&e))
+        }
+        #[cfg(not(windows))]
+        {
+            std::process::Command::new("xdg-open")
+                .arg("/etc/systemd/system")
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .map(|_| ())
+                .map_err(|e| os_message::io_error(&e))
+        }
     }
 
     fn pick_path(&self, folder: bool, task: Option<bool>) -> Option<String> {
