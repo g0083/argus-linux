@@ -10,13 +10,13 @@
 
 [![Platform](https://img.shields.io/badge/Platform-Linux%20(Wayland%20%2F%20X11%20%C2%B7%20Vulkan)-FCC624?logo=linux&logoColor=black)](#build-from-source)
 [![License](https://img.shields.io/badge/License-AGPL--3.0--or--later-A42E2B?logo=gnu&logoColor=white)](LICENSE)
-[![Status](https://img.shields.io/badge/Status-Phase%202%20Complete%20%7C%20Phase%203%20In%20Progress-2ea44f)](#porting-status)
+[![Status](https://img.shields.io/badge/Status-Phase%203%20Complete-2ea44f)](#porting-status)
 
 </div>
 
-`argus-linux` is a Linux port of [Ray-lea/Argus](https://github.com/Ray-lea/Argus) (v0.8.0). It preserves the Rust + GPUI Kit interface and core history/analytics engine while replacing Windows-specific telemetry and desktop host APIs with native Linux interfaces (`/proc`, `/sys`, NVML, DRM/hwmon, `systemctl`, XDG autostart, fontconfig, and Vulkan/Wayland/X11).
+`argus-linux` is a Linux port of [Ray-lea/Argus](https://github.com/Ray-lea/Argus) (v0.8.0). It preserves the Rust + GPUI Kit interface and core history/analytics engine while replacing Windows-specific telemetry and desktop host APIs with native Linux interfaces (`/proc`, `/sys`, NVML, DRM/hwmon, `systemctl`, XDG autostart, Freedesktop icons + SVG rasterization, `StatusNotifierItem` D-Bus tray, X11 window/hotkey controls, fontconfig, and Vulkan/Wayland/X11).
 
-> **Work in Progress**: Active development is currently on the `feat/linux-port` branch. Live monitoring, process control, GPU/hwmon telemetry, `systemd` services, XDG startup apps, and the native Linux GPUI build work on Ubuntu 24.04; system tray (`StatusNotifierItem`), global hotkeys, and packaging remain for Phase 3.
+> **Branch**: Active Linux port work is on `feat/linux-port`. Verified on Ubuntu 24.04 LTS (GNOME / X11 & XWayland / NVIDIA RTX 4070).
 
 ## Porting Status
 
@@ -25,14 +25,15 @@
 | **Phase 0** | Cross-platform gating (`argus-core`, `argus-service` stub, `argus-app`, `src-gpui` Linux platform/host/shell/fontconfig adapters) | Completed |
 | **Phase 1** | Live Linux system & process data collection (`/proc`, `/sys`), Unix `flock` watch/history store lock, native GPUI binary build | Completed |
 | **Phase 2** | Process control (`SIGTERM`/`SIGKILL`/`SIGSTOP`/`SIGCONT`, tree kill, `setpriority`/nice), process details, `/proc/net/*` connections, `/proc/[pid]/fd` file locks, NVIDIA NVML + AMD/Intel DRM GPU telemetry, `/sys/class/hwmon` CPU temp & fan sensors | Completed |
-| **Phase 3** | `systemd` service listing/control (`systemctl`), XDG autostart management, `flock` single-instance lock, `.desktop` self-autostart, GNOME dark mode detection, `xdg-open` reveal (`187/187` unit tests passing); tray (`StatusNotifierItem`), global hotkeys, and packaging remaining | In Progress |
+| **Phase 3** | PSS process memory (`/proc/[pid]/smaps_rollup` with RSS fallback), XDG `.desktop` + PNG/SVG (`resvg`) + wrapper-app icon resolution, GUI app vs background grouping (`x11rb` `_NET_CLIENT_LIST` + systemd `app.slice`), native server-side titlebar handling, `systemd` services (`systemctl`), XDG autostart, `StatusNotifierItem` D-Bus tray with live CPU/Memory tooltip, X11 global hotkeys, desktop notifications, and Linux `.desktop` / `.deb` packaging | Completed |
 
 ## Architecture (Linux Port)
 
-- `crates/argus-core/src/linux/`: Live collectors for `/proc/stat`, `/proc/meminfo`, `/proc/[pid]/*`, `/proc/diskstats`, `/proc/net/{dev,tcp,tcp6,udp,udp6}`, `/sys/class/{drm,hwmon,power_supply,net,block}`, NVIDIA NVML (`nvml-wrapper`), process control (`actions.rs`), details (`details.rs`), file locks (`filelock.rs`), `systemd` services (`services.rs`), and XDG autostart (`startup.rs`), plus Unix `flock(LOCK_EX | LOCK_NB)` locking in `history/watch/store.rs`.
-- `crates/argus-service/src/stub.rs`: Non-Windows stub preserving the service API surface until `systemd`/D-Bus integration is added.
+- `crates/argus-core/src/linux/`: Live collectors for `/proc/stat`, `/proc/meminfo`, `/proc/[pid]/{stat,status,smaps_rollup,cgroup,io,cmdline,exe,fd}`, `/proc/diskstats`, `/proc/net/{dev,tcp,tcp6,udp,udp6}`, `/sys/class/{drm,hwmon,power_supply,net,block}`, NVIDIA NVML (`nvml-wrapper`), Freedesktop PNG/SVG icon & `.desktop` resolver (`icons.rs`), process control (`actions.rs`), details (`details.rs`), file locks (`filelock.rs`), `systemd` services (`services.rs`), and XDG autostart (`startup.rs`), plus Unix `flock(LOCK_EX | LOCK_NB)` locking in `history/watch/store.rs`.
+- `crates/argus-service/src/stub.rs`: Non-Windows stub preserving the service API surface.
 - `crates/argus-app/src/sampler.rs`: Live `Sampler::spawn` loop wired to the Linux collector and history recorder.
-- `src-gpui/src/`: Linux platform (`platform/linux.rs`), host (`linux_host.rs`), shell (`shell_linux.rs`), XDG path resolution (`native_runtime.rs`), `/etc/os-release` diagnostics (`diagnostics.rs`), and fontconfig enumeration (`system_fonts_linux.rs`).
+- `src-gpui/src/`: Linux platform (`platform/linux.rs`), host (`linux_host.rs`), shell with `StatusNotifierItem` tray + X11 window/hotkey controls + notifications (`shell_linux.rs`), XDG path resolution (`native_runtime.rs`), `/etc/os-release` diagnostics (`diagnostics.rs`), and fontconfig enumeration (`system_fonts_linux.rs`).
+- `packaging/linux/`: Freedesktop desktop entry (`argus.desktop`), user/system installer (`install.sh`), and Debian package builder (`build-deb.sh`).
 
 ## Build from Source
 
@@ -64,6 +65,16 @@ cargo test --lib -p argus-core
 # Build and launch the GPUI task manager
 cargo build -p argus
 ./target/debug/argus
+```
+
+### Install & Packaging (Linux)
+
+```bash
+# Install binary, icons, and .desktop launcher to ~/.local (or pass --system for /usr/local)
+./packaging/linux/install.sh
+
+# Build a Debian package under target/package/
+./packaging/linux/build-deb.sh
 ```
 
 ## Upstream & License

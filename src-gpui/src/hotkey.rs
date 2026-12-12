@@ -541,6 +541,7 @@ pub struct HotkeyState(pub(crate) Mutex<Hotkey>);
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "windows")]
     #[test]
     fn recording_uses_layout_virtual_keys_and_rejects_text_modifiers() {
         for (mapped, code, shift) in [

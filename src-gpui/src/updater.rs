@@ -1945,11 +1945,14 @@ mod tests {
             panic!("an io error is another failure");
         };
         assert_eq!(logged, "access denied (os error 5)");
-        let e = windows::core::Error::from_hresult(windows::core::HRESULT(0x8007_0002_u32 as i32));
-        let Failure::Other { logged, .. } = Failure::system(&e) else {
-            panic!("a Windows error is another failure");
-        };
-        assert_eq!(logged, "not found (os error 2)");
+        #[cfg(target_os = "windows")]
+        {
+            let e = windows::core::Error::from_hresult(windows::core::HRESULT(0x8007_0002_u32 as i32));
+            let Failure::Other { logged, .. } = Failure::system(&e) else {
+                panic!("a Windows error is another failure");
+            };
+            assert_eq!(logged, "not found (os error 2)");
+        }
     }
 
     fn ready(version: &str) -> Inner {
@@ -2179,6 +2182,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "windows")]
     fn set_reparse_point(path: &Path, access: u32, data: &[u8]) {
         use std::os::windows::fs::OpenOptionsExt;
         use std::os::windows::io::AsRawHandle;
@@ -2209,6 +2213,7 @@ mod tests {
 
     /// Makes `link` a directory junction to `target`, or points it there
     /// again: a junction needs no privilege, unlike a symbolic link.
+    #[cfg(target_os = "windows")]
     fn junction(link: &Path, target: &Path) {
         let _ = fs::create_dir(link);
         let substitute: Vec<u16> = format!(r"\??\{}", target.display())
@@ -2228,6 +2233,7 @@ mod tests {
     }
 
     /// Opens the installer as `launch` does.
+    #[cfg(target_os = "windows")]
     fn open_installer(path: &Path) -> fs::File {
         use std::os::windows::fs::OpenOptionsExt;
         fs::OpenOptions::new()
@@ -2241,6 +2247,7 @@ mod tests {
     /// way there (the junction that moving AppData leaves, say) can be
     /// pointed elsewhere after the check. The open file keeps itself and
     /// the folders on its real path in place, with no handle on them.
+    #[cfg(target_os = "windows")]
     #[test]
     fn the_installer_that_starts_is_the_one_checked() {
         let scratch = Scratch::new("update-launch");
@@ -2268,6 +2275,7 @@ mod tests {
 
     /// A folder on the real path that is a link fails: its target could
     /// change while the file is open.
+    #[cfg(target_os = "windows")]
     #[test]
     fn folders_that_are_links_are_refused() {
         let scratch = Scratch::new("update-folders");
@@ -2288,6 +2296,7 @@ mod tests {
 
     /// The shell gets the real path in its usual form, as long as that form
     /// leads to the same place and still names the installer.
+    #[cfg(target_os = "windows")]
     #[test]
     fn the_shell_gets_the_real_path_in_its_usual_form() {
         let name = std::ffi::OsStr::new("Argus_1.2.3_x64-setup.exe");
@@ -2328,6 +2337,7 @@ mod tests {
 
     /// A file that became a reparse point after it was opened may lead
     /// elsewhere by its path: it is not started.
+    #[cfg(target_os = "windows")]
     #[test]
     fn an_installer_turned_into_a_link_is_not_started() {
         let scratch = Scratch::new("update-tagged");

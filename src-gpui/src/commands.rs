@@ -505,8 +505,12 @@ mod tests {
         use serde_json::json;
         use std::sync::{Arc, mpsc};
         let root = std::env::temp_dir().join(format!(
-            "argus-history-host-{:?}",
-            unsafe { windows::Win32::System::Com::CoCreateGuid() }.unwrap()
+            "argus-history-host-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
         let default = root.join("default");
         let other = root.join("other");

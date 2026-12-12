@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Argus
+GenericName=System Monitor
+Comment=Native GPU-accelerated Linux task manager and system monitor
+Exec=argus
+Icon=argus
+Terminal=false
+Categories=System;Monitor;
+Keywords=task manager;process;monitor;cpu;gpu;memory;systemd;
+StartupWMClass=argus
+StartupNotify=true

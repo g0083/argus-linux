@@ -10,13 +10,13 @@
 
 [![Platform](https://img.shields.io/badge/Platform-Linux%20(Wayland%20%2F%20X11%20%C2%B7%20Vulkan)-FCC624?logo=linux&logoColor=black)](#ビルドと実行)
 [![License](https://img.shields.io/badge/License-AGPL--3.0--or--later-A42E2B?logo=gnu&logoColor=white)](LICENSE)
-[![Status](https://img.shields.io/badge/Status-Phase%202%20完了%20%7C%20Phase%203%20進行中-2ea44f)](#移植ロードマップと進捗)
+[![Status](https://img.shields.io/badge/Status-Phase%203%20完了-2ea44f)](#移植ロードマップと進捗)
 
 </div>
 
-`argus-linux` は [Ray-lea/Argus](https://github.com/Ray-lea/Argus) (v0.8.0) の Linux 移植プロジェクトです。Rust + GPUI Kit による UI と履歴分析エンジンを活かしつつ、Windows 固有の情報取得 API・デスクトップホスト機能を Linux ネイティブ API（`/proc`、`/sys`、NVML、DRM/hwmon、`systemctl`、XDG autostart、fontconfig、Vulkan/Wayland/X11）へ置き換えています。
+`argus-linux` は [Ray-lea/Argus](https://github.com/Ray-lea/Argus) (v0.8.0) の Linux 移植プロジェクトです。Rust + GPUI Kit による UI と履歴分析エンジンを活かしつつ、Windows 固有の情報取得 API・デスクトップホスト機能を Linux ネイティブ API（`/proc`、`/sys`、NVML、DRM/hwmon、`systemctl`、XDG autostart、Freedesktop アイコン + SVG ラスタライズ、`StatusNotifierItem` D-Bus トレイ、X11 ウィンドウ・グローバルホットキー制御、fontconfig、Vulkan/Wayland/X11）へ置き換えています。
 
-> **開発中**: 現在の開発は `feat/linux-port` ブランチで進めています。Ubuntu 24.04 上でのライブ監視、プロセス操作、GPU/hwmon センサー監視、`systemd` サービス管理、XDG スタートアップ管理、およびネイティブ GPUI バイナリのビルドまで完了しています。残るタスクはシステムトレイ（`StatusNotifierItem`）、グローバルホットキー、パッケージ化です。
+> **ブランチ**: Linux 移植の最新コードは `feat/linux-port` ブランチにあります。Ubuntu 24.04 LTS（GNOME / X11 & XWayland / NVIDIA RTX 4070）で実機検証済みです。
 
 ## 移植ロードマップと進捗
 
@@ -25,14 +25,15 @@
 | **Phase 0** | クロスプラットフォーム分離（`argus-core`、`argus-service` スタブ、`argus-app`、`src-gpui` の Linux 向け platform/host/shell/fontconfig アダプタ） | 完了 |
 | **Phase 1** | `/proc`・`/sys` からの実機データ収集、Unix `flock` による履歴ロック、GPUI ネイティブビルド | 完了 |
 | **Phase 2** | プロセス操作（`SIGTERM`/`SIGKILL`/`SIGSTOP`/`SIGCONT`、ツリー終了、`setpriority`/nice）、プロセス詳細、`/proc/net/*` ネットワーク接続、`/proc/[pid]/fd` ファイルロック検出、NVIDIA NVML + AMD/Intel DRM GPU 監視、`/sys/class/hwmon` CPU 温度・ファンセンサー | 完了 |
-| **Phase 3** | `systemd` サービス一覧・操作（`systemctl`）、XDG スタートアップ管理、`flock` 単一インスタンス制御、`.desktop` 自動起動、GNOME ダークモード検出、`xdg-open` フォルダ表示（`argus-core` テスト 187/187 パス）。トレイ・グローバルホットキー・パッケージ化が残タスク | 進行中 |
+| **Phase 3** | PSS メモリ集計（`/proc/[pid]/smaps_rollup` + RSS フォールバック）、XDG `.desktop` + PNG/SVG（`resvg`）+ ラッパー起動アプリ対応アイコン解決、GUI アプリ/バックグラウンド分類（`x11rb` `_NET_CLIENT_LIST` + systemd `app.slice`）、ネイティブタイトルバー対応、`systemd` サービス管理、XDG スタートアップ管理、`StatusNotifierItem` D-Bus システムトレイ（CPU/メモリツールチップ付き）、X11 グローバルホットキー、デスクトップ通知、`.desktop` / `.deb` パッケージ化 | 完了 |
 
 ## Linux 移植の構成
 
-- `crates/argus-core/src/linux/`: `/proc/stat`・`/proc/meminfo`・`/proc/[pid]/*`・`/proc/diskstats`・`/proc/net/{dev,tcp,tcp6,udp,udp6}`・`/sys/class/{drm,hwmon,power_supply,net,block}`、NVIDIA NVML（`nvml-wrapper`）、プロセス操作（`actions.rs`）、詳細情報（`details.rs`）、ファイルロック（`filelock.rs`）、`systemd` サービス（`services.rs`）、XDG スタートアップ（`startup.rs`）の実装と、`history/watch/store.rs` の Unix `flock(LOCK_EX | LOCK_NB)` ロック。
-- `crates/argus-service/src/stub.rs`: `systemd`/D-Bus 連携を実装するまでの非 Windows 向け API スタブ。
+- `crates/argus-core/src/linux/`: `/proc/stat`・`/proc/meminfo`・`/proc/[pid]/{stat,status,smaps_rollup,cgroup,io,cmdline,exe,fd}`・`/proc/diskstats`・`/proc/net/{dev,tcp,tcp6,udp,udp6}`・`/sys/class/{drm,hwmon,power_supply,net,block}`、NVIDIA NVML（`nvml-wrapper`）、Freedesktop PNG/SVG アイコン・`.desktop` 解決（`icons.rs`）、プロセス操作（`actions.rs`）、詳細情報（`details.rs`）、ファイルロック（`filelock.rs`）、`systemd` サービス（`services.rs`）、XDG スタートアップ（`startup.rs`）の実装と、`history/watch/store.rs` の Unix `flock(LOCK_EX | LOCK_NB)` ロック。
+- `crates/argus-service/src/stub.rs`: 非 Windows 向けサービス API スタブ。
 - `crates/argus-app/src/sampler.rs`: Linux コレクターと履歴レコーダーに接続したライブ `Sampler::spawn`。
-- `src-gpui/src/`: Linux 向けプラットフォーム（`platform/linux.rs`）、ホスト（`linux_host.rs`）、シェル（`shell_linux.rs`）、XDG パス解決（`native_runtime.rs`）、`/etc/os-release` 診断（`diagnostics.rs`）、fontconfig フォント列挙（`system_fonts_linux.rs`）。
+- `src-gpui/src/`: Linux 向けプラットフォーム（`platform/linux.rs`）、ホスト（`linux_host.rs`）、`StatusNotifierItem` トレイ・X11 ウィンドウ/ホットキー制御・通知を備えたシェル（`shell_linux.rs`）、XDG パス解決（`native_runtime.rs`）、`/etc/os-release` 診断（`diagnostics.rs`）、fontconfig フォント列挙（`system_fonts_linux.rs`）。
+- `packaging/linux/`: Freedesktop デスクトップエントリ（`argus.desktop`）、インストールスクリプト（`install.sh`）、Debian パッケージ生成スクリプト（`build-deb.sh`）。
 
 ## ビルドと実行
 
@@ -64,6 +65,16 @@ cargo test --lib -p argus-core
 # GPUI 版 Argus をビルドして起動
 cargo build -p argus
 ./target/debug/argus
+```
+
+### インストールとパッケージ化（Linux）
+
+```bash
+# ~/.local にバイナリ・アイコン・.desktop ランチャーを導入（システム全体は --system）
+./packaging/linux/install.sh
+
+# target/package/ に .deb パッケージを生成
+./packaging/linux/build-deb.sh
 ```
 
 ## アップストリームとライセンス

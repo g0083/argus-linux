@@ -2,10 +2,25 @@
 
 use crate::{Options, native_runtime::Host};
 use gpui_kit::{App, Window};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-pub(crate) fn attach_window(_host: &Host, _options: &Options, _window: &mut Window, _cx: &mut App) {}
+pub(crate) fn attach_window(host: &Host, options: &Options, window: &mut Window, _cx: &mut App) {
+    if let Ok(handle) = window.window_handle() {
+        match handle.as_raw() {
+            RawWindowHandle::Xlib(h) => crate::shell::set_main_window_x11(h.window as u32),
+            RawWindowHandle::Xcb(h) => crate::shell::set_main_window_x11(h.window.get()),
+            _ => {}
+        }
+    }
+    if !options.test {
+        crate::shell::hotkey::init(host);
+        crate::shell::build_tray(host);
+    }
+}
 
-pub(crate) fn keep_on_top(_host: &Host, _on: bool) {}
+pub(crate) fn keep_on_top(_host: &Host, on: bool) {
+    crate::shell::keep_on_top_x11(on);
+}
 
 pub(crate) fn supports_backdrop() -> bool {
     false
