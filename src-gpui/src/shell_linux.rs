@@ -752,9 +752,9 @@ pub(crate) mod hotkey {
     const MOD_WIN: u32 = 8;
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    struct HotkeySpec {
-        mods: u32,
-        vk: u16,
+    pub(super) struct HotkeySpec {
+        pub(super) mods: u32,
+        pub(super) vk: u16,
     }
 
     struct HotkeyRuntime {
@@ -858,6 +858,148 @@ pub(crate) mod hotkey {
         rt.generation = rt.generation.wrapping_add(1);
     }
 
+
+    pub(super) fn spec_to_xdg_trigger(spec: HotkeySpec) -> Option<String> {
+        let key = match spec.vk {
+            0x41..=0x5A => ((spec.vk as u8) as char).to_ascii_lowercase().to_string(),
+            0x30..=0x39 => ((spec.vk as u8) as char).to_string(),
+            0x70..=0x7B => format!("F{}", spec.vk - 0x70 + 1),
+            0x1B => "Escape".into(),
+            0x20 => "space".into(),
+            0x09 => "Tab".into(),
+            0x0D => "Return".into(),
+            0x08 => "BackSpace".into(),
+            0x2E => "Delete".into(),
+            0x2D => "Insert".into(),
+            0x24 => "Home".into(),
+            0x23 => "End".into(),
+            0x21 => "Page_Up".into(),
+            0x22 => "Page_Down".into(),
+            0x25 => "Left".into(),
+            0x26 => "Up".into(),
+            0x27 => "Right".into(),
+            0x28 => "Down".into(),
+            _ => return None,
+        };
+        let mut parts: Vec<&str> = Vec::with_capacity(5);
+        if spec.mods & MOD_CTRL != 0 {
+            parts.push("CTRL");
+        }
+        if spec.mods & MOD_ALT != 0 {
+            parts.push("ALT");
+        }
+        if spec.mods & MOD_SHIFT != 0 {
+            parts.push("SHIFT");
+        }
+        if spec.mods & MOD_WIN != 0 {
+            parts.push("LOGO");
+        }
+        let mut out = parts.join("+");
+        if !out.is_empty() {
+            out.push('+');
+        }
+        out.push_str(&key);
+        Some(out)
+    }
+
+    fn run_wayland_portal_loop() -> bool {
+        use std::collections::HashMap;
+        use zbus::blocking::{Connection, MessageIterator, Proxy};
+        use zbus::zvariant::{OwnedObjectPath, Value};
+
+        if std::env::var_os("WAYLAND_DISPLAY").is_none() {
+            return false;
+        }
+        let Ok(conn) = Connection::session() else {
+            return false;
+        };
+        let Ok(proxy) = Proxy::new(
+            &conn,
+            "org.freedesktop.portal.Desktop",
+            "/org/freedesktop/portal/desktop",
+            "org.freedesktop.portal.GlobalShortcuts",
+        ) else {
+            return false;
+        };
+
+        let pid = std::process::id();
+        let session_token = format!("argus_gs_{pid}");
+        let create_token = format!("argus_gs_create_{pid}");
+        let mut opts: HashMap<&str, Value<'_>> = HashMap::new();
+        opts.insert("handle_token", Value::from(create_token.as_str()));
+        opts.insert("session_handle_token", Value::from(session_token.as_str()));
+
+        let Ok(_req_path): Result<OwnedObjectPath, _> = proxy.call("CreateSession", &(opts,)) else {
+            return false;
+        };
+
+        let sender = conn
+            .unique_name()
+            .map(|n| n.as_str().trim_start_matches(':').replace('.', "_"))
+            .unwrap_or_default();
+        if sender.is_empty() {
+            return false;
+        }
+        let session_path = format!("/org/freedesktop/portal/desktop/session/{sender}/{session_token}");
+        let Ok(session_obj) = OwnedObjectPath::try_from(session_path) else {
+            return false;
+        };
+
+        std::thread::sleep(Duration::from_millis(150));
+
+        let initial_spec = {
+            let rt = RUNTIME.lock().unwrap();
+            if rt.suspended { None } else { rt.desired }
+        };
+        if let Some(spec) = initial_spec
+            && let Some(trigger) = spec_to_xdg_trigger(spec)
+        {
+            let mut s_opts: HashMap<&str, Value<'_>> = HashMap::new();
+            s_opts.insert("description", Value::from("Show or hide Argus"));
+            s_opts.insert("preferred_trigger", Value::from(trigger.as_str()));
+            let shortcuts: Vec<(&str, HashMap<&str, Value<'_>>)> = vec![("toggle-argus", s_opts)];
+            let mut bind_opts: HashMap<&str, Value<'_>> = HashMap::new();
+            let bind_token = format!("argus_gs_bind_{pid}");
+            bind_opts.insert("handle_token", Value::from(bind_token.as_str()));
+            if proxy
+                .call::<_, _, OwnedObjectPath>("BindShortcuts", &(&session_obj, shortcuts, "", bind_opts))
+                .is_err()
+            {
+                return false;
+            }
+        }
+
+        let rule = zbus::MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .interface("org.freedesktop.portal.GlobalShortcuts")
+            .and_then(|b| b.member("Activated"))
+            .map(|b| b.build());
+        let Ok(rule) = rule else {
+            return false;
+        };
+        let Ok(stream) = MessageIterator::for_match_rule(rule, &conn, Some(16)) else {
+            return false;
+        };
+        for msg in stream {
+            if !RUNNING.load(Ordering::Acquire) {
+                break;
+            }
+            if let Ok(msg) = msg {
+                let suspended = RUNTIME.lock().unwrap().suspended;
+                if !suspended {
+                    if let Ok((_session, shortcut_id, _ts, _opts)) =
+                        msg.body().deserialize::<(OwnedObjectPath, String, u64, HashMap<String, zbus::zvariant::OwnedValue>)>()
+                    {
+                        if shortcut_id == "toggle-argus" {
+                            toggle_main_x11();
+                        }
+                    }
+                }
+            }
+        }
+        true
+    }
+
     fn ensure_thread() {
         if RUNNING.swap(true, Ordering::AcqRel) {
             return;
@@ -865,6 +1007,10 @@ pub(crate) mod hotkey {
         let _ = std::thread::Builder::new()
             .name("argus-linux-hotkey".into())
             .spawn(move || {
+                if run_wayland_portal_loop() {
+                    RUNNING.store(false, Ordering::Release);
+                    return;
+                }
                 use x11rb::connection::Connection;
                 use x11rb::protocol::Event;
                 use x11rb::protocol::xproto::{ConnectionExt, GrabMode, ModMask};
@@ -1065,5 +1211,25 @@ mod tests {
         assert_eq!(hotkey::vk_to_x11_keysym(0x5A), Some(b'z' as u32));
         assert_eq!(hotkey::vk_to_x11_keysym(0x70), Some(0xFFBE)); // F1
         assert_eq!(hotkey::vk_to_x11_keysym(0x1B), Some(0xFF1B)); // Escape
+    }
+
+    #[test]
+    fn xdg_portal_trigger_formats_modifiers_and_keys() {
+        let spec = hotkey::HotkeySpec {
+            mods: 2 | 4,
+            vk: 0x1B,
+        };
+        assert_eq!(
+            hotkey::spec_to_xdg_trigger(spec).as_deref(),
+            Some("CTRL+SHIFT+Escape")
+        );
+        let alt_f4 = hotkey::HotkeySpec {
+            mods: 1,
+            vk: 0x73,
+        };
+        assert_eq!(
+            hotkey::spec_to_xdg_trigger(alt_f4).as_deref(),
+            Some("ALT+F4")
+        );
     }
 }

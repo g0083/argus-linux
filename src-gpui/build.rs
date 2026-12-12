@@ -19,10 +19,12 @@ fn main() {
     });
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     println!("cargo:rerun-if-env-changed=ARGUS_BUILD_ASSETS");
-    let assets = std::env::var_os("ARGUS_BUILD_ASSETS")
-        .map(std::path::PathBuf::from)
-        .or_else(|| {
-            (std::env::var("PROFILE").as_deref() == Ok("release")).then(|| {
+    let is_windows = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
+    let assets = if is_windows {
+        std::env::var_os("ARGUS_BUILD_ASSETS")
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                (std::env::var("PROFILE").as_deref() == Ok("release")).then(|| {
                 // The helpers are next to Cargo's `build` directory. How deep
                 // OUT_DIR lies below it depends on the Cargo version
                 // (`build/<package>-<hash>/out`, `build/<package>/<hash>/out`
@@ -32,8 +34,11 @@ fn main() {
                     .and_then(std::path::Path::parent)
                     .expect("Cargo profile directory")
                     .to_owned()
+                })
             })
-        });
+    } else {
+        None
+    };
     let code = if let Some(path) = assets {
         let launcher = path.join("argus-taskmgr-launcher.exe");
         let recover = path.join("argus-taskmgr-recover.exe");

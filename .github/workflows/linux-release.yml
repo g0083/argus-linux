@@ -1,0 +1,80 @@
+name: Linux Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.8.0)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-linux-release:
+    name: Build & Publish Linux Release (Ubuntu 24.04 x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Linux GUI & packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential pkg-config clang dpkg-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libwayland-dev libvulkan-dev \
+            libfontconfig1-dev libfreetype-dev \
+            libasound2-dev libssl-dev
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run argus-core unit tests
+        run: cargo test --lib -p argus-core --locked
+
+      - name: Build release binary
+        run: cargo build --release -p argus --bin argus --locked
+
+      - name: Package .deb and .tar.gz artifacts
+        run: |
+          VERSION=$(python3 -c "import json; print(json.load(open('resources/app.json'))['version'])")
+          mkdir -p dist
+          ./packaging/linux/build-deb.sh --binary target/release/argus --output dist
+          tar -C target/release -czf "dist/argus_${VERSION}_linux_x86_64.tar.gz" argus
+          (cd dist && sha256sum *.deb *.tar.gz > SHA256SUMS.txt)
+          ls -lh dist/
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: argus-linux-x86_64
+          path: dist/
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* \
+              --title "Argus Linux ${TAG}" \
+              --generate-notes
+          fi

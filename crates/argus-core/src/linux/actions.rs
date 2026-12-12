@@ -41,7 +41,7 @@ fn process_birth_ms(start_ticks: u64) -> Option<i64> {
     Some((secs as i64).saturating_mul(1000).saturating_add(rem_ms as i64))
 }
 
-fn verify_pid_instance(pid: u32, create_time: ProcessBirthMs) -> Result<(), ActionError> {
+pub(crate) fn verify_pid_instance(pid: u32, create_time: ProcessBirthMs) -> Result<(), ActionError> {
     let Some((_, start_ticks, _)) = read_proc_stat_fields(pid) else {
         return Err(ActionError::NotFound);
     };
@@ -55,6 +55,36 @@ fn verify_pid_instance(pid: u32, create_time: ProcessBirthMs) -> Result<(), Acti
     Ok(())
 }
 
+
+fn can_use_pkexec() -> bool {
+    let has_gui = std::env::var_os("DISPLAY").is_some()
+        || std::env::var_os("WAYLAND_DISPLAY").is_some();
+    has_gui && std::path::Path::new("/usr/bin/pkexec").is_file()
+}
+
+fn run_pkexec(program: &str, args: &[&str]) -> Result<(), ActionError> {
+    if !can_use_pkexec() {
+        return Err(ActionError::AccessDenied);
+    }
+    let output = std::process::Command::new("/usr/bin/pkexec")
+        .arg(program)
+        .args(args)
+        .output()
+        .map_err(|_| ActionError::AccessDenied)?;
+    if output.status.success() {
+        Ok(())
+    } else if matches!(output.status.code(), Some(126 | 127)) {
+        Err(ActionError::AccessDenied)
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
+        if stderr.contains("no such process") {
+            Err(ActionError::NotFound)
+        } else {
+            Err(ActionError::Failed)
+        }
+    }
+}
+
 fn send_signal(pid: u32, sig: libc::c_int) -> Result<(), ActionError> {
     if pid == 0 || pid == 1 || pid == std::process::id() {
         return Err(ActionError::Refused);
@@ -64,7 +94,18 @@ fn send_signal(pid: u32, sig: libc::c_int) -> Result<(), ActionError> {
     if rc == 0 {
         Ok(())
     } else {
-        Err(map_errno(io::Error::last_os_error()))
+        let err = map_errno(io::Error::last_os_error());
+        if err == ActionError::AccessDenied {
+            let sig_arg = format!("-{sig}");
+            let pid_arg = pid.to_string();
+            let kill_bin = if std::path::Path::new("/usr/bin/kill").is_file() {
+                "/usr/bin/kill"
+            } else {
+                "/bin/kill"
+            };
+            return run_pkexec(kill_bin, &[&sig_arg, &pid_arg]);
+        }
+        Err(err)
     }
 }
 
@@ -182,7 +223,14 @@ pub fn set_priority(
     // SAFETY: `setpriority` with `PRIO_PROCESS` and a valid PID has no memory safety preconditions.
     let rc = unsafe { libc::setpriority(libc::PRIO_PROCESS, pid as libc::id_t, nice) };
     if rc != 0 {
-        return Err(map_errno(io::Error::last_os_error()));
+        let err = map_errno(io::Error::last_os_error());
+        if err == ActionError::AccessDenied {
+            let nice_arg = nice.to_string();
+            let pid_arg = pid.to_string();
+            run_pkexec("/usr/bin/renice", &["-n", &nice_arg, "-p", &pid_arg])?;
+        } else {
+            return Err(err);
+        }
     }
     let actual_nice = read_proc_stat_fields(pid).map(|(_, _, n)| n).unwrap_or(nice);
     Ok(nice_to_priority(actual_nice))

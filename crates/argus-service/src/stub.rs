@@ -1009,11 +1009,18 @@ pub mod folder {
 
 pub mod inspector {
     pub fn query(request: argus_core::inspector::Request) -> argus_core::inspector::Report {
-        argus_core::inspector::Report {
-            request,
-            error: Some(argus_core::actions::ActionError::Failed),
-            incomplete: true,
-            ..Default::default()
+        #[cfg(target_os = "linux")]
+        {
+            argus_core::inspector::query(request)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            argus_core::inspector::Report {
+                request,
+                error: Some(argus_core::actions::ActionError::Failed),
+                incomplete: true,
+                ..Default::default()
+            }
         }
     }
 }

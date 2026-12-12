@@ -269,6 +269,37 @@ fn run_systemctl(args: &[&str]) -> Result<(), ActionError> {
     }
 }
 
+fn run_systemctl_with_elevation(verb: &str, unit: &str) -> Result<(), ActionError> {
+    match run_systemctl(&[verb, "--no-ask-password", unit]) {
+        Err(ActionError::AccessDenied) => {
+            let has_gui = std::env::var_os("DISPLAY").is_some()
+                || std::env::var_os("WAYLAND_DISPLAY").is_some();
+            if !has_gui || !std::path::Path::new("/usr/bin/pkexec").is_file() {
+                return Err(ActionError::AccessDenied);
+            }
+            let output = Command::new("/usr/bin/pkexec")
+                .args(["/usr/bin/systemctl", verb, unit])
+                .output()
+                .map_err(|_| ActionError::AccessDenied)?;
+            if output.status.success() {
+                Ok(())
+            } else if matches!(output.status.code(), Some(126 | 127)) {
+                Err(ActionError::AccessDenied)
+            } else {
+                let stderr = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
+                if stderr.contains("not found") || stderr.contains("not loaded") {
+                    Err(ActionError::NotFound)
+                } else if stderr.contains("access denied") || stderr.contains("permission denied") {
+                    Err(ActionError::AccessDenied)
+                } else {
+                    Err(ActionError::Failed)
+                }
+            }
+        }
+        other => other,
+    }
+}
+
 pub fn control(name: &str, action: ServiceAction) -> Result<(), ActionError> {
     let unit = validate_unit_name(name)?;
     let verb = match action {
@@ -276,7 +307,7 @@ pub fn control(name: &str, action: ServiceAction) -> Result<(), ActionError> {
         ServiceAction::Stop => "stop",
         ServiceAction::Restart => "restart",
     };
-    run_systemctl(&[verb, "--no-ask-password", &unit])
+    run_systemctl_with_elevation(verb, &unit)
 }
 
 pub fn set_start_type(name: &str, start_type: StartType) -> Result<(), ActionError> {
@@ -285,7 +316,7 @@ pub fn set_start_type(name: &str, start_type: StartType) -> Result<(), ActionErr
         StartType::Auto | StartType::AutoDelayed => "enable",
         StartType::Manual | StartType::Disabled => "disable",
     };
-    run_systemctl(&[verb, "--no-ask-password", &unit])
+    run_systemctl_with_elevation(verb, &unit)
 }
 
 #[cfg(test)]

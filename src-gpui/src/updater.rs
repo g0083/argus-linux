@@ -35,7 +35,10 @@ use serde::{Deserialize, Serialize};
 use crate::settings::{UpdateChannel, UpdateRoute};
 
 /// The upstream repository and its official release distribution hosts.
+#[cfg(windows)]
 pub(crate) const REPO: &str = "https://github.com/Ray-lea/Argus";
+#[cfg(not(windows))]
+pub(crate) const REPO: &str = "https://github.com/g0083/argus-linux";
 const OFFICIAL_FEEDS: &str = "https://update.argustask.com";
 const OFFICIAL_DOWNLOADS: &str = "https://dl.argustask.com";
 /// Public GitHub proxies that served release downloads byte for byte when
@@ -170,7 +173,11 @@ pub fn init_updates(identifier: &str, settings_unread: bool) -> (Updates, bool) 
         .as_str()
         .unwrap_or_default()
         .is_empty();
-    let disabled = disabled_reason(cfg!(debug_assertions), key_empty, settings_unread);
+    let disabled = if cfg!(not(windows)) {
+        Some("In-app updates are managed via Linux packages (apt/.deb) or GitHub Releases.".into())
+    } else {
+        disabled_reason(cfg!(debug_assertions), key_empty, settings_unread)
+    };
     let status = UpdateStatus {
         state: if disabled.is_some() {
             UpdatePhase::Disabled

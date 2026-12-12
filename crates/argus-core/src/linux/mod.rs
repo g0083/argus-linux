@@ -11,6 +11,7 @@ pub mod filelock;
 mod gpu;
 mod hardware;
 pub(crate) mod icons;
+pub mod inspector;
 mod process;
 pub mod services;
 pub mod startup;
