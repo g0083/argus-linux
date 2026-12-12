@@ -8,5 +8,5 @@ Icon=argus
 Terminal=false
 Categories=System;Monitor;
 Keywords=task manager;process;monitor;cpu;gpu;memory;systemd;
-StartupWMClass=argus
+StartupWMClass=dev.argus.taskmanager
 StartupNotify=true

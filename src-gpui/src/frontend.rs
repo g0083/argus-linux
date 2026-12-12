@@ -860,6 +860,13 @@ pub fn run(host: Host, options: Options) -> anyhow::Result<()> {
                 )),
                 focus: !options.hidden && !options.test,
                 show: !options.hidden,
+                #[cfg(target_os = "linux")]
+                app_id: Some(if options.test {
+                    options.identifier.clone()
+                } else {
+                    "dev.argus.taskmanager".to_string()
+                }),
+                #[cfg(not(target_os = "linux"))]
                 app_id: Some(options.identifier.clone()),
                 window_min_size: Some(minimum),
                 inactive_frame_interval: None,
