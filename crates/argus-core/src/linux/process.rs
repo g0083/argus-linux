@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use crate::collector::ProcessSource;
 use crate::identity::ProcessBirthMs;
+use crate::meta::{FileMeta, MetaStore};
 use crate::process::{Facts, ProcessCounters, ProcessRow};
 use crate::system::CycleUsage;
 
@@ -183,6 +184,7 @@ struct CachedMeta {
     command_line: Option<Arc<str>>,
     elevated: Option<bool>,
     session_id: u32,
+    file_meta: Option<Arc<FileMeta>>,
 }
 
 #[derive(Clone, Copy)]
@@ -198,6 +200,7 @@ pub struct LinuxProcessSource {
     page_size: u64,
     boot_time_secs: u64,
     current_uid: u32,
+    meta: Arc<MetaStore>,
     last_started: Option<Instant>,
     prev_instant: Option<Instant>,
     prev_samples: HashMap<u32, PrevSample>,
@@ -206,6 +209,10 @@ pub struct LinuxProcessSource {
 
 impl LinuxProcessSource {
     pub fn new() -> Self {
+        Self::with_meta(MetaStore::inactive())
+    }
+
+    pub fn with_meta(meta: Arc<MetaStore>) -> Self {
         #[cfg(unix)]
         let current_uid = unsafe { libc::geteuid() };
         #[cfg(not(unix))]
@@ -216,6 +223,7 @@ impl LinuxProcessSource {
             page_size: page_size_bytes(),
             boot_time_secs: read_boot_time_secs().unwrap_or(0),
             current_uid,
+            meta,
             last_started: None,
             prev_instant: None,
             prev_samples: HashMap::new(),
@@ -288,38 +296,41 @@ impl ProcessSource for LinuxProcessSource {
                 .map(|t| parse_proc_status(&t))
                 .unwrap_or_default();
 
-            let meta = match self.meta_cache.get(&pid) {
-                Some(cached) if cached.starttime == stat.starttime => cached.clone(),
-                _ => {
-                    let path = read_exe_path(&proc_dir);
-                    let command_line = read_cmdline(&proc_dir);
-                    let name: Arc<str> = if stat.comm.len() >= 15 {
-                        path.as_deref()
-                            .and_then(|p| Path::new(p).file_name())
-                            .and_then(|n| n.to_str())
-                            .map(Arc::from)
-                            .unwrap_or_else(|| Arc::from(stat.comm.as_str()))
-                    } else {
-                        Arc::from(stat.comm.as_str())
-                    };
-                    let elevated = status_info.euid.map(|uid| uid == 0);
-                    let session_id = if status_info.euid == Some(self.current_uid) {
-                        1
-                    } else {
-                        0
-                    };
-                    let fresh = CachedMeta {
+            let needs_refresh = !matches!(
+                self.meta_cache.get(&pid),
+                Some(cached) if cached.starttime == stat.starttime
+            );
+            if needs_refresh {
+                let path = read_exe_path(&proc_dir);
+                let command_line = read_cmdline(&proc_dir);
+                let name: Arc<str> = if stat.comm.len() >= 15 {
+                    path.as_deref()
+                        .and_then(|p| Path::new(p).file_name())
+                        .and_then(|n| n.to_str())
+                        .map(Arc::from)
+                        .unwrap_or_else(|| Arc::from(stat.comm.as_str()))
+                } else {
+                    Arc::from(stat.comm.as_str())
+                };
+                let elevated = status_info.euid.map(|uid| uid == 0);
+                let session_id = if status_info.euid == Some(self.current_uid) {
+                    1
+                } else {
+                    0
+                };
+                self.meta_cache.insert(
+                    pid,
+                    CachedMeta {
                         starttime: stat.starttime,
                         name,
                         path,
                         command_line,
                         elevated,
                         session_id,
-                    };
-                    self.meta_cache.insert(pid, fresh.clone());
-                    fresh
-                }
-            };
+                        file_meta: None,
+                    },
+                );
+            }
 
             let working_set = stat.rss_pages.saturating_mul(self.page_size);
             // Match Linux task managers (Mission Center / htop / GNOME System Monitor)
@@ -378,22 +389,34 @@ impl ProcessSource for LinuxProcessSource {
                 },
             );
 
-            let is_kernel_thread =
-                pid == 2 || stat.ppid == 2 || (meta.command_line.is_none() && working_set == 0);
-            let handles = count_fds(&proc_dir);
             let create_time = self.birth_ms(stat.starttime);
+            let handles = count_fds(&proc_dir);
+            let cached = self.meta_cache.get_mut(&pid).expect("inserted above");
+            let is_kernel_thread =
+                pid == 2 || stat.ppid == 2 || (cached.command_line.is_none() && working_set == 0);
+            if !is_kernel_thread && cached.file_meta.is_none() {
+                let lookup_key = cached.path.as_deref().unwrap_or(cached.name.as_ref());
+                if !lookup_key.is_empty() {
+                    cached.file_meta = self.meta.get_or_request(lookup_key);
+                }
+            }
+            let file_meta = cached.file_meta.as_deref();
 
             rows.push(ProcessRow {
                 pid,
                 ppid: stat.ppid,
                 create_time,
-                name: meta.name,
-                path: meta.path,
+                name: cached.name.clone(),
+                path: cached.path.clone(),
+                description: file_meta.and_then(|m| m.description.clone()),
+                company: file_meta.and_then(|m| m.company.clone()),
+                version: file_meta.and_then(|m| m.version.clone()),
                 facts: Facts {
-                    command_line: meta.command_line,
+                    command_line: cached.command_line.clone(),
                     architecture: arch,
-                    elevated: meta.elevated,
+                    elevated: cached.elevated,
                 },
+                icon: file_meta.and_then(|m| m.icon),
                 cpu,
                 cpu_time,
                 counters: ProcessCounters {
@@ -416,7 +439,7 @@ impl ProcessSource for LinuxProcessSource {
                 disk_write,
                 threads: stat.threads,
                 handles,
-                session_id: meta.session_id,
+                session_id: cached.session_id,
                 base_priority: stat.priority,
                 suspended: matches!(stat.state, 'T' | 't'),
                 windows_process: is_kernel_thread || pid == 1,
@@ -426,6 +449,7 @@ impl ProcessSource for LinuxProcessSource {
         }
 
         self.meta_cache.retain(|pid, _| seen_pids.contains(pid));
+        self.meta.sweep();
         self.prev_samples = next_prev;
         self.prev_instant = Some(now);
         rows

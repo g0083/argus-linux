@@ -54,10 +54,10 @@ pub type Collector =
     CollectorWith<LinuxSystemSource, LinuxProcessSource, LinuxGpuSource, LinuxHardwareSource>;
 
 impl Collector {
-    pub fn new(_meta: Arc<MetaStore>) -> Self {
+    pub fn new(meta: Arc<MetaStore>) -> Self {
         Self::with_sources(
             LinuxSystemSource::new(),
-            LinuxProcessSource::new(),
+            LinuxProcessSource::with_meta(meta),
             LinuxHardwareSource::new(),
             Some(LinuxGpuSource::default()),
         )
