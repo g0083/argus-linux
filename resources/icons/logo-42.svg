@@ -2,7 +2,7 @@
   <!-- Argus at 42 px: whole pixels, 6 × 5 dots. -->
   <rect x="1" y="1" width="40" height="40" rx="9.5" fill="#1f2228"/>
   <rect x="1.5" y="1.5" width="39" height="39" rx="9" fill="none" stroke="#fff" stroke-opacity="0.2"/>
-  <g fill="#4cc2ff">
+  <g fill="#e95420">
     <rect x="4" y="4" width="3" height="3" rx="0.75"/>
     <rect x="34" y="16" width="4" height="4" rx="1.6"/>
     <rect x="34" y="22" width="4" height="4" rx="1.6"/>
