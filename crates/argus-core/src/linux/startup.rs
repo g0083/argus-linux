@@ -190,7 +190,7 @@ fn read_dir_entries(dir: &Path) -> Vec<(String, PathBuf)> {
     out
 }
 
-pub fn list() -> Vec<StartupItem> {
+pub fn list(meta: &crate::MetaStore) -> Vec<StartupItem> {
     let mut items: BTreeMap<String, StartupItem> = BTreeMap::new();
     let mut user_overrides: HashSet<String> = HashSet::new();
 
@@ -221,7 +221,15 @@ pub fn list() -> Vec<StartupItem> {
         }
     }
 
-    let mut result: Vec<StartupItem> = items.into_values().collect();
+    let mut result: Vec<StartupItem> = items
+        .into_values()
+        .map(|mut item| {
+            if let Some(p) = item.path.as_deref() {
+                item.icon = meta.get_or_request(p).and_then(|m| m.icon);
+            }
+            item
+        })
+        .collect();
     result.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     result
 }

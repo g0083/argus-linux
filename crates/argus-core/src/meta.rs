@@ -2,9 +2,9 @@
 //! resolved off the sampling thread and cached by path or app.
 
 use std::collections::{HashMap, HashSet};
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use std::sync::Weak;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use std::sync::mpsc::Receiver;
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex, RwLock};
@@ -88,7 +88,7 @@ struct Inner {
     pending_bytes: usize,
     /// IDs are never reused. A displayed snapshot pins its PNGs until replaced.
     icons: HashMap<u32, Arc<[u8]>>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     next_icon: u32,
     /// Icon ids by PNG content. Most executables show one of a few icons
     /// (the generic program icon above all), so each image is kept once.
@@ -147,7 +147,25 @@ impl MetaStore {
         store
     }
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    pub fn new() -> Arc<Self> {
+        let (tx, rx) = mpsc::sync_channel(MAX_PENDING_PATHS);
+        let store = Arc::new(Self {
+            inner: RwLock::default(),
+            queue: tx,
+            last_sweep: Mutex::new(None),
+        });
+        let weak = Arc::downgrade(&store);
+        let _ = std::thread::Builder::new()
+            .name("argus-meta".into())
+            .spawn(move || linux_worker(weak, rx))
+            .inspect_err(|error| {
+                crate::diagnostics::warn("metadata worker creation", crate::diagnostics::io(error))
+            });
+        store
+    }
+
+    #[cfg(not(any(windows, target_os = "linux")))]
     pub fn new() -> Arc<Self> {
         Self::inactive()
     }
@@ -351,7 +369,7 @@ impl MetaStore {
         }
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     fn insert(
         &self,
         path: &str,
@@ -431,6 +449,18 @@ pub(crate) fn is_remote_path(path: &str) -> bool {
         return unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) } == DRIVE_REMOTE;
     }
     false
+}
+
+#[cfg(target_os = "linux")]
+fn linux_worker(store: Weak<MetaStore>, rx: Receiver<String>) {
+    let mut index = crate::linux::icons::LinuxIconIndex::build();
+    while let Ok(path) = rx.recv() {
+        let (version, icon) = index.resolve(&path);
+        match store.upgrade() {
+            Some(store) => store.insert(&path, version, icon, ""),
+            None => return,
+        }
+    }
 }
 
 #[cfg(windows)]

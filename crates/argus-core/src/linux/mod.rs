@@ -10,6 +10,7 @@ pub mod details;
 pub mod filelock;
 mod gpu;
 mod hardware;
+pub(crate) mod icons;
 mod process;
 pub mod services;
 pub mod startup;
@@ -266,7 +267,7 @@ mod tests {
 
     #[test]
     fn linux_services_and_startup_enumerate() {
-        let startup_items = startup::list();
+        let startup_items = startup::list(&crate::MetaStore::inactive());
         eprintln!("STARTUP ITEMS: {}", startup_items.len());
         for item in startup_items.iter().take(3) {
             eprintln!("  startup: {} [{}] enabled={}", item.name, item.location, item.enabled);

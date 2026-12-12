@@ -322,7 +322,9 @@ impl ProcessSource for LinuxProcessSource {
             };
 
             let working_set = stat.rss_pages.saturating_mul(self.page_size);
-            let private_ws = status_info.rss_anon_bytes.unwrap_or(working_set);
+            // Match Linux task managers (Mission Center / htop / GNOME System Monitor)
+            // by reporting full resident memory (RSS) in the primary Memory column.
+            let private_ws = working_set;
             let commit = status_info
                 .vm_data_bytes
                 .saturating_add(status_info.vm_swap_bytes)

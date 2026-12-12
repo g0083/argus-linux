@@ -1614,8 +1614,7 @@ pub fn list_startup(meta: &argus_core::MetaStore) -> Vec<StartupItem> {
     }
     #[cfg(not(windows))]
     {
-        let _ = meta;
-        argus_core::linux::startup::list()
+        argus_core::linux::startup::list(meta)
     }
 }
 
