@@ -373,6 +373,7 @@ dependencies = [
  "miniz_oxide 0.9.1",
  "nvml-wrapper",
  "png",
+ "resvg",
  "serde",
  "serde_json",
  "windows 0.101.0",

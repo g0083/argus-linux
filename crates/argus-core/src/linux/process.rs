@@ -103,6 +103,24 @@ fn parse_proc_status(text: &str) -> ProcStatusInfo {
     info
 }
 
+fn parse_smaps_rollup_pss(text: &str) -> Option<u64> {
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("Pss:") {
+            return rest
+                .split_whitespace()
+                .next()
+                .and_then(|v| v.parse::<u64>().ok())
+                .map(|kb| kb.saturating_mul(1024));
+        }
+    }
+    None
+}
+
+fn read_proc_pss_bytes(proc_dir: &Path) -> Option<u64> {
+    let text = fs::read_to_string(proc_dir.join("smaps_rollup")).ok()?;
+    parse_smaps_rollup_pss(&text)
+}
+
 #[derive(Clone, Copy, Default)]
 struct ProcIo {
     rchar: u64,
@@ -237,10 +255,159 @@ fn is_desktop_app_cgroup(cgroup_text: &str, comm: &str) -> bool {
     false
 }
 
-fn read_in_app_scope(proc_dir: &Path, comm: &str) -> bool {
-    fs::read_to_string(proc_dir.join("cgroup"))
-        .map(|text| is_desktop_app_cgroup(&text, comm))
-        .unwrap_or(false)
+fn read_cgroup_info(proc_dir: &Path, comm: &str) -> (bool, Option<String>) {
+    let Ok(text) = fs::read_to_string(proc_dir.join("cgroup")) else {
+        return (false, None);
+    };
+    let in_scope = is_desktop_app_cgroup(&text, comm);
+    let stem = extract_cgroup_app_stem(&text);
+    (in_scope, stem)
+}
+
+fn unescape_systemd_unit(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 3 < bytes.len() && bytes[i + 1] == b'x' {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 2..i + 4])
+                && let Ok(val) = u8::from_str_radix(hex, 16)
+            {
+                out.push(val);
+                i += 4;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3])
+                && let Ok(val) = u8::from_str_radix(hex, 16)
+            {
+                out.push(val);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Extracts a `.desktop` stem from a systemd `app.slice` cgroup unit name
+/// (e.g. `app-gnome-local\x2dshell\x2dcontrol-8086.scope` -> `local-shell-control`).
+fn extract_cgroup_app_stem(cgroup_text: &str) -> Option<String> {
+    for line in cgroup_text.lines() {
+        let Some(path) = line.splitn(3, ':').nth(2) else {
+            continue;
+        };
+        if !path.contains("/app.slice/") {
+            continue;
+        }
+        let unit = path.rsplit('/').next().unwrap_or("");
+        if let Some(rest) = unit.strip_suffix(".scope") {
+            let trimmed = rest
+                .strip_prefix("app-gnome-")
+                .or_else(|| rest.strip_prefix("app-flatpak-"))
+                .or_else(|| rest.strip_prefix("app-kde-"))
+                .or_else(|| rest.strip_prefix("app-"));
+            if let Some(body) = trimmed {
+                // Strip trailing `-<pid>` or `@<instance>` suffix
+                let body = body.split('@').next().unwrap_or(body);
+                let stem = match body.rsplit_once('-') {
+                    Some((prefix, tail))
+                        if !prefix.is_empty() && tail.chars().all(|c| c.is_ascii_digit()) =>
+                    {
+                        prefix
+                    }
+                    _ => body,
+                };
+                if !stem.is_empty() {
+                    return Some(unescape_systemd_unit(stem));
+                }
+            }
+            if let Some(snap_rest) = rest.strip_prefix("snap.") {
+                if let Some(pkg) = snap_rest.split('.').next()
+                    && !pkg.is_empty()
+                {
+                    return Some(pkg.to_owned());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Extracts `(app_name_hint, script_path_hint)` from `/proc/<pid>/cmdline`.
+fn extract_cmdline_hints(cmdline: &str) -> (Option<String>, Option<String>) {
+    let mut app_hint = None;
+    let mut script_hint = None;
+    let mut tokens = cmdline.split_whitespace();
+    let _argv0 = tokens.next();
+    let mut expect_app_name = false;
+
+    for tok in tokens {
+        if expect_app_name {
+            let decoded = percent_decode(tok);
+            if !decoded.is_empty() {
+                app_hint = Some(decoded);
+            }
+            expect_app_name = false;
+            continue;
+        }
+        if let Some(val) = tok.strip_prefix("--application-name=") {
+            let decoded = percent_decode(val);
+            if !decoded.is_empty() {
+                app_hint = Some(decoded);
+            }
+        } else if tok == "--application-name" {
+            expect_app_name = true;
+        } else if script_hint.is_none() && tok.starts_with('/') && !tok.starts_with("/dev/") {
+            script_hint = Some(tok.to_owned());
+        }
+    }
+
+    (app_hint, script_hint)
+}
+
+fn build_meta_lookup_key(
+    exe_or_name: &str,
+    command_line: Option<&str>,
+    cgroup_stem: Option<&str>,
+) -> String {
+    let (app_hint, script_hint) = command_line
+        .map(extract_cmdline_hints)
+        .unwrap_or((None, None));
+    if app_hint.is_none() && cgroup_stem.is_none() && script_hint.is_none() {
+        return exe_or_name.to_owned();
+    }
+    let mut key = String::from(exe_or_name);
+    if let Some(app) = app_hint {
+        key.push(' ');
+        key.push_str("app=");
+        key.push_str(&app);
+    }
+    if let Some(cg) = cgroup_stem {
+        key.push(' ');
+        key.push_str("cgroup=");
+        key.push_str(cg);
+    }
+    if let Some(script) = script_hint {
+        key.push(' ');
+        key.push_str("script=");
+        key.push_str(&script);
+    }
+    key
 }
 
 /// Queries the active X11/XWayland window manager (`_NET_CLIENT_LIST` +
@@ -352,6 +519,7 @@ struct CachedMeta {
     elevated: Option<bool>,
     session_id: u32,
     in_app_scope: bool,
+    meta_lookup_key: String,
     file_meta: Option<Arc<FileMeta>>,
 }
 
@@ -486,7 +654,13 @@ impl ProcessSource for LinuxProcessSource {
                 } else {
                     0
                 };
-                let in_app_scope = read_in_app_scope(&proc_dir, &stat.comm);
+                let (in_app_scope, cgroup_stem) = read_cgroup_info(&proc_dir, &stat.comm);
+                let exe_or_name = path.as_deref().unwrap_or(name.as_ref());
+                let meta_lookup_key = build_meta_lookup_key(
+                    exe_or_name,
+                    command_line.as_deref(),
+                    cgroup_stem.as_deref(),
+                );
                 self.meta_cache.insert(
                     pid,
                     CachedMeta {
@@ -497,15 +671,24 @@ impl ProcessSource for LinuxProcessSource {
                         elevated,
                         session_id,
                         in_app_scope,
+                        meta_lookup_key,
                         file_meta: None,
                     },
                 );
             }
 
             let working_set = stat.rss_pages.saturating_mul(self.page_size);
-            // Match Linux task managers (Mission Center / htop / GNOME System Monitor)
-            // by reporting full resident memory (RSS) in the primary Memory column.
-            let private_ws = working_set;
+            // Report Proportional Set Size (PSS) from `/proc/<pid>/smaps_rollup`
+            // in the primary Memory column so multi-process Electron/Chromium/Qt
+            // groups do not double-count shared libraries, falling back to RSS
+            // when `smaps_rollup` is unreadable (e.g. root-owned daemons).
+            let can_read_smaps =
+                working_set > 0 && (self.current_uid == 0 || status_info.euid == Some(self.current_uid));
+            let private_ws = if can_read_smaps {
+                read_proc_pss_bytes(&proc_dir).unwrap_or(working_set)
+            } else {
+                working_set
+            };
             let commit = status_info
                 .vm_data_bytes
                 .saturating_add(status_info.vm_swap_bytes)
@@ -564,11 +747,8 @@ impl ProcessSource for LinuxProcessSource {
             let cached = self.meta_cache.get_mut(&pid).expect("inserted above");
             let is_kernel_thread =
                 pid == 2 || stat.ppid == 2 || (cached.command_line.is_none() && working_set == 0);
-            if !is_kernel_thread && cached.file_meta.is_none() {
-                let lookup_key = cached.path.as_deref().unwrap_or(cached.name.as_ref());
-                if !lookup_key.is_empty() {
-                    cached.file_meta = self.meta.get_or_request(lookup_key);
-                }
+            if !is_kernel_thread && cached.file_meta.is_none() && !cached.meta_lookup_key.is_empty() {
+                cached.file_meta = self.meta.get_or_request(&cached.meta_lookup_key);
             }
             let file_meta = cached.file_meta.as_deref();
 
@@ -692,5 +872,43 @@ mod tests {
             "0::/system.slice/snapd.service\n",
             "snapd"
         ));
+    }
+
+    #[test]
+    fn parses_smaps_rollup_pss_bytes() {
+        let sample = "55a4c1c00000-7fff12345000 ---p 00000000 00:00 0 [rollup]\nRss:              391600 kB\nPss:              307169 kB\nPss_Dirty:        253152 kB\n";
+        assert_eq!(parse_smaps_rollup_pss(sample), Some(307_169 * 1024));
+    }
+
+    #[test]
+    fn extracts_cgroup_stem_and_cmdline_hints() {
+        assert_eq!(
+            extract_cgroup_app_stem(
+                "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-gnome-local\x2dshell\x2dcontrol-8086.scope\n"
+            )
+            .as_deref(),
+            Some("local-shell-control")
+        );
+        assert_eq!(
+            extract_cgroup_app_stem(
+                "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-flatpak-io.missioncenter.MissionCenter-5878.scope\n"
+            )
+            .as_deref(),
+            Some("io.missioncenter.MissionCenter")
+        );
+        let (app, script) = extract_cmdline_hints(
+            "/usr/lib/qt6/QtWebEngineProcess --type=renderer --application-name=Local%20Shell%20Control --lang=ja",
+        );
+        assert_eq!(app.as_deref(), Some("Local Shell Control"));
+        assert_eq!(script, None);
+
+        let (app2, script2) = extract_cmdline_hints(
+            "/home/user/app/.venv/bin/python -u /home/user/app/control-panel/main.py --port 8080",
+        );
+        assert_eq!(app2, None);
+        assert_eq!(
+            script2.as_deref(),
+            Some("/home/user/app/control-panel/main.py")
+        );
     }
 }
