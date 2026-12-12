@@ -25,3 +25,4 @@ libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nvml-wrapper = "0.10"
+x11rb = { version = "0.13", default-features = false }

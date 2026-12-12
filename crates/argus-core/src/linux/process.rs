@@ -176,6 +176,173 @@ fn host_arch_label() -> &'static str {
     }
 }
 
+/// Returns true if a Linux process's `/proc/<pid>/cgroup` belongs to a desktop
+/// application scope/slice (GNOME/KDE `.scope`, Flatpak app scope, Snap app
+/// scope, or GNOME Terminal slice), excluding known background helper daemons.
+fn is_desktop_app_cgroup(cgroup_text: &str, comm: &str) -> bool {
+    const EXCLUDED_COMMS: &[&str] = &[
+        "bwrap",
+        "flatpak-spawn",
+        "crashhelper",
+        "forkserver",
+        "snapd-desktop-i",
+        "snapd-desktop-integration",
+        "xdg-desktop-por",
+        "xdg-desktop-portal",
+        "xdg-desktop-portal-gnome",
+        "xdg-desktop-portal-gtk",
+        "at-spi-bus-laun",
+        "at-spi2-registr",
+        "evolution-alarm",
+    ];
+    let comm_lower = comm.to_lowercase();
+    if EXCLUDED_COMMS.iter().any(|&ex| comm_lower == ex || comm_lower.starts_with(ex)) {
+        return false;
+    }
+
+    for line in cgroup_text.lines() {
+        let Some(path) = line.splitn(3, ':').nth(2) else {
+            continue;
+        };
+        if !path.contains("/app.slice/") {
+            continue;
+        }
+        let unit = path.rsplit('/').next().unwrap_or("");
+        // Exclude background portal/helper services inside app.slice
+        if unit.starts_with("flatpak-session-helper")
+            || unit.starts_with("xdg-")
+            || unit.starts_with("at-spi")
+            || unit.starts_with("gvfs")
+            || unit.starts_with("snap.snapd-desktop-integration.")
+        {
+            return false;
+        }
+        if unit.starts_with("app-gnome-") && unit.ends_with(".scope") {
+            return true;
+        }
+        if unit.starts_with("app-flatpak-") && unit.ends_with(".scope") {
+            return true;
+        }
+        if unit.starts_with("app-kde-") && unit.ends_with(".scope") {
+            return true;
+        }
+        if unit.starts_with("snap.") && unit.ends_with(".scope") {
+            return true;
+        }
+        if path.contains("/app-org.gnome.Terminal.slice/") && unit == "gnome-terminal-server.service"
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn read_in_app_scope(proc_dir: &Path, comm: &str) -> bool {
+    fs::read_to_string(proc_dir.join("cgroup"))
+        .map(|text| is_desktop_app_cgroup(&text, comm))
+        .unwrap_or(false)
+}
+
+/// Queries the active X11/XWayland window manager (`_NET_CLIENT_LIST` +
+/// `_NET_WM_PID`) for PIDs that currently own top-level desktop windows.
+#[cfg(target_os = "linux")]
+fn x11_window_owner_pids() -> HashSet<u32> {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
+    use x11rb::rust_connection::RustConnection;
+
+    let mut owners = HashSet::new();
+    if std::env::var_os("DISPLAY").is_none_or(|d| d.is_empty()) {
+        return owners;
+    }
+    let Ok((conn, screen_num)) = RustConnection::connect(None) else {
+        return owners;
+    };
+    let Some(screen) = conn.setup().roots.get(screen_num) else {
+        return owners;
+    };
+    let root = screen.root;
+
+    let Ok(atom_clients) = conn
+        .intern_atom(false, b"_NET_CLIENT_LIST")
+        .ok()
+        .and_then(|c| c.reply().ok())
+        .map(|r| r.atom)
+        .ok_or(())
+    else {
+        return owners;
+    };
+    let Ok(atom_pid) = conn
+        .intern_atom(false, b"_NET_WM_PID")
+        .ok()
+        .and_then(|c| c.reply().ok())
+        .map(|r| r.atom)
+        .ok_or(())
+    else {
+        return owners;
+    };
+    let atom_wtype = conn
+        .intern_atom(false, b"_NET_WM_WINDOW_TYPE")
+        .ok()
+        .and_then(|c| c.reply().ok())
+        .map(|r| r.atom);
+    let atom_desktop = conn
+        .intern_atom(false, b"_NET_WM_WINDOW_TYPE_DESKTOP")
+        .ok()
+        .and_then(|c| c.reply().ok())
+        .map(|r| r.atom);
+    let atom_dock = conn
+        .intern_atom(false, b"_NET_WM_WINDOW_TYPE_DOCK")
+        .ok()
+        .and_then(|c| c.reply().ok())
+        .map(|r| r.atom);
+
+    let Ok(Some(reply)) = conn
+        .get_property(false, root, atom_clients, AtomEnum::WINDOW, 0, 1024)
+        .map(|c| c.reply().ok())
+    else {
+        return owners;
+    };
+    let Some(windows) = reply.value32() else {
+        return owners;
+    };
+
+    for wid in windows {
+        // Skip desktop wallpaper and dock/panel windows.
+        if let Some(wt_atom) = atom_wtype
+            && let Some(wt_reply) = conn
+                .get_property(false, wid, wt_atom, AtomEnum::ATOM, 0, 16)
+                .ok()
+                .and_then(|c| c.reply().ok())
+            && let Some(types) = wt_reply.value32()
+        {
+            let is_shell_chrome = types
+                .into_iter()
+                .any(|t| Some(t) == atom_desktop || Some(t) == atom_dock);
+            if is_shell_chrome {
+                continue;
+            }
+        }
+
+        if let Some(pid_reply) = conn
+            .get_property(false, wid, atom_pid, AtomEnum::CARDINAL, 0, 1)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            && let Some(pid) = pid_reply.value32().and_then(|mut it| it.next())
+            && pid > 0
+        {
+            owners.insert(pid);
+        }
+    }
+
+    owners
+}
+
+#[cfg(not(target_os = "linux"))]
+fn x11_window_owner_pids() -> HashSet<u32> {
+    HashSet::new()
+}
+
 #[derive(Clone)]
 struct CachedMeta {
     starttime: u64,
@@ -184,6 +351,7 @@ struct CachedMeta {
     command_line: Option<Arc<str>>,
     elevated: Option<bool>,
     session_id: u32,
+    in_app_scope: bool,
     file_meta: Option<Arc<FileMeta>>,
 }
 
@@ -318,6 +486,7 @@ impl ProcessSource for LinuxProcessSource {
                 } else {
                     0
                 };
+                let in_app_scope = read_in_app_scope(&proc_dir, &stat.comm);
                 self.meta_cache.insert(
                     pid,
                     CachedMeta {
@@ -327,6 +496,7 @@ impl ProcessSource for LinuxProcessSource {
                         command_line,
                         elevated,
                         session_id,
+                        in_app_scope,
                         file_meta: None,
                     },
                 );
@@ -460,7 +630,13 @@ impl ProcessSource for LinuxProcessSource {
     }
 
     fn app_window_owners(&self) -> HashSet<u32> {
-        HashSet::new()
+        let mut owners = x11_window_owner_pids();
+        for (&pid, cached) in &self.meta_cache {
+            if cached.in_app_scope {
+                owners.insert(pid);
+            }
+        }
+        owners
     }
 }
 
@@ -484,5 +660,37 @@ mod tests {
         assert_eq!(parsed.starttime, 98765);
         assert_eq!(parsed.vsize, 536_870_912);
         assert_eq!(parsed.rss_pages, 4096);
+    }
+
+    #[test]
+    fn detects_systemd_desktop_app_cgroups() {
+        assert!(is_desktop_app_cgroup(
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/snap.firefox.firefox-1234.scope\n",
+            "firefox"
+        ));
+        assert!(is_desktop_app_cgroup(
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-flatpak-io.missioncenter.MissionCenter-5878.scope\n",
+            "missioncenter"
+        ));
+        assert!(is_desktop_app_cgroup(
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-gnome-org.gnome.Settings-11082.scope\n",
+            "gnome-control-c"
+        ));
+        assert!(is_desktop_app_cgroup(
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-org.gnome.Terminal.slice/gnome-terminal-server.service\n",
+            "gnome-terminal-"
+        ));
+        assert!(!is_desktop_app_cgroup(
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/flatpak-session-helper.service\n",
+            "missioncenter-m"
+        ));
+        assert!(!is_desktop_app_cgroup(
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-flatpak-io.missioncenter.MissionCenter-5878.scope\n",
+            "bwrap"
+        ));
+        assert!(!is_desktop_app_cgroup(
+            "0::/system.slice/snapd.service\n",
+            "snapd"
+        ));
     }
 }

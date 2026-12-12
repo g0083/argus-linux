@@ -21,8 +21,27 @@ pub(super) const KEEP_ON_TOP: &str = "alwaysOnTop";
 /// The keep-on-top button, and its test anchor.
 pub(super) const KEEP_ON_TOP_BUTTON: &str = "caption-on-top";
 
+/// Whether Argus should draw its own minimize/maximize/close caption buttons.
+///
+/// On Windows, Argus always draws a custom client-side title bar. On Linux,
+/// when the window manager provides server-side decorations (native title bar),
+/// drawing caption buttons inside the client area duplicates the close/min/max
+/// buttons, so we only draw them when client-side decorations are active.
+fn shows_caption_buttons(window: &Window) -> bool {
+    #[cfg(windows)]
+    {
+        let _ = window;
+        true
+    }
+    #[cfg(not(windows))]
+    {
+        matches!(window.window_decorations(), Decorations::Client { .. })
+    }
+}
+
 pub(super) fn compact(window: &Window) -> bool {
-    f32::from(window.viewport_size().width) < BUTTON_WIDTH * BUTTONS + MIN_TITLE_WIDTH
+    shows_caption_buttons(window)
+        && f32::from(window.viewport_size().width) < BUTTON_WIDTH * BUTTONS + MIN_TITLE_WIDTH
 }
 
 impl Desktop {
@@ -50,6 +69,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let show_caption = shows_caption_buttons(window);
         div()
             .id("title-bar")
             .h(height)
@@ -60,8 +80,12 @@ impl Desktop {
             // selection. A press on the caption arrives through the hit
             // test, and the move loop swallows its release, so a selection
             // started by it would follow the pointer afterwards.
-            .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                GlobalState::suppress_text_selection(cx)
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                GlobalState::suppress_text_selection(cx);
+                #[cfg(not(windows))]
+                if show_caption {
+                    window.start_window_move();
+                }
             })
             .child(
                 div()
@@ -69,25 +93,29 @@ impl Desktop {
                     .w_0()
                     .flex_grow(1.)
                     .min_w_0()
-                    .window_control_area(WindowControlArea::Drag)
+                    .when(show_caption, |el| {
+                        el.window_control_area(WindowControlArea::Drag)
+                    })
                     .child(content),
             )
-            .child(
-                div()
-                    .h_full()
-                    .flex_shrink_0()
-                    .flex()
-                    .flex_col()
-                    // Keep the glyphs above the same dim that covers the page
-                    // and the transparent space between the caption buttons.
-                    .child(deferred(self.caption_buttons(window, cx)))
-                    .child(
-                        div()
-                            .w_full()
-                            .flex_grow(1.)
-                            .window_control_area(WindowControlArea::Drag),
-                    ),
-            )
+            .when(show_caption, |row| {
+                row.child(
+                    div()
+                        .h_full()
+                        .flex_shrink_0()
+                        .flex()
+                        .flex_col()
+                        // Keep the glyphs above the same dim that covers the page
+                        // and the transparent space between the caption buttons.
+                        .child(deferred(self.caption_buttons(window, cx)))
+                        .child(
+                            div()
+                                .w_full()
+                                .flex_grow(1.)
+                                .window_control_area(WindowControlArea::Drag),
+                        ),
+                )
+            })
     }
 
     /// Keep on top, minimize, maximize (restore while maximized) and close.
@@ -155,36 +183,52 @@ impl Desktop {
                     cx,
                 )
             }));
+        let min_btn = native(
+            "minimize",
+            WindowControlArea::Min,
+            IconName::WindowMinimize,
+            plain,
+        );
+        let max_btn = if window.is_maximized() {
+            native(
+                "restore",
+                WindowControlArea::Max,
+                IconName::WindowRestore,
+                plain,
+            )
+        } else {
+            native(
+                "maximize",
+                WindowControlArea::Max,
+                IconName::WindowMaximize,
+                plain,
+            )
+        };
+        let close_btn = native(
+            "close",
+            WindowControlArea::Close,
+            IconName::WindowClose,
+            close,
+        );
+        #[cfg(not(windows))]
+        let min_btn = min_btn
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, window, _| window.minimize_window());
+        #[cfg(not(windows))]
+        let max_btn = max_btn
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, window, _| window.zoom_window());
+        #[cfg(not(windows))]
+        let close_btn = close_btn
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, window, _| window.remove_window());
+
         div()
             .flex()
             .h(px(BUTTON_HEIGHT))
-            .when(!compact, |buttons| buttons.child(keep))
-            .child(native(
-                "minimize",
-                WindowControlArea::Min,
-                IconName::WindowMinimize,
-                plain,
-            ))
-            .child(if window.is_maximized() {
-                native(
-                    "restore",
-                    WindowControlArea::Max,
-                    IconName::WindowRestore,
-                    plain,
-                )
-            } else {
-                native(
-                    "maximize",
-                    WindowControlArea::Max,
-                    IconName::WindowMaximize,
-                    plain,
-                )
-            })
-            .child(native(
-                "close",
-                WindowControlArea::Close,
-                IconName::WindowClose,
-                close,
-            ))
+            .when(cfg!(windows) && !compact, |buttons| buttons.child(keep))
+            .child(min_btn)
+            .child(max_btn)
+            .child(close_btn)
     }
 }
