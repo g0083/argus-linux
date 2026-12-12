@@ -1,4 +1,5 @@
 use super::command_backend::DispatchOutcome;
+use super::dialogs::ModalKind;
 use super::*;
 use crate::app_command::{
     AppCommand, AppReply, HostActionError, PendingCommand, RequestMeta, UiCommand,
@@ -255,6 +256,35 @@ impl Desktop {
         let Some(pending) = self.pending.remove(&id) else {
             return;
         };
+        if pending.cache == Some(Answer::Inspector) {
+            // A stacked confirmation covers the Inspector without closing it.
+            // Its opening remains the owner of the in-flight read.
+            let Some(modal) = self
+                .overlay
+                .modal
+                .iter()
+                .chain(&self.overlay.below)
+                .find(|modal| modal.kind == ModalKind::Inspector)
+            else {
+                return;
+            };
+            let kind = serde_json::from_value(modal.args["tab"].clone()).unwrap_or_default();
+            if pending.meta.inspector_opening != Some(modal.id) {
+                self.read_inspector(kind, window, cx);
+                return;
+            }
+            if pending.meta.generation != Some(self.overlay.inspector_generation) {
+                return;
+            }
+            if let Ok(AppReply::Inspection(report)) = &result
+                && (report.request.kind != kind
+                    || modal.args["pid"].as_u64() != Some(report.request.pid as u64)
+                    || modal.args["createTime"].as_i64() != Some(report.request.create_time.0))
+            {
+                self.read_inspector(kind, window, cx);
+                return;
+            }
+        }
         if pending.cache == Some(Answer::Lockers)
             && !self.accept_locker_reply(pending.meta.generation, window, cx)
         {
@@ -748,6 +778,13 @@ impl Desktop {
         self.process
             .tree_expanded
             .retain(|key| self.process.first_seen.contains_key(key));
+        // An app of one process unfolds by its process's key (to its
+        // windows), in its user's group when the list has them: forget it
+        // once the process is gone. App keys stay.
+        self.process.expanded.retain(|key| {
+            let (key, _) = model::split_scope(key);
+            key.starts_with("g:") || self.process.first_seen.contains_key(key)
+        });
         self.history_learn_kinds();
         // A group gains and loses members, a selected process exits.
         self.sync_extra_counters(false);
@@ -1457,6 +1494,7 @@ impl Desktop {
             FrontendAction::RefreshDiskDetails(index) => {
                 self.read_disk_details(index, window, cx);
             }
+            FrontendAction::InspectTab(kind) => self.read_inspector(kind, window, cx),
             FrontendAction::WatchProcess(value) => self.dispatch_watch_process(value, window, cx),
             FrontendAction::GoToService(name) => self.go_to_service(&name, window, cx),
             FrontendAction::ClearSearch => self.clear_search(window, cx),
@@ -1778,7 +1816,10 @@ impl Desktop {
                 .and_then(|index| self.process.rows.get(index))
                 .filter(|row| row.section.is_none())
             {
-                let action = if m.shift && self.nav.page == Page::Processes {
+                let action = if row.window().is_some() {
+                    // A window has no details: both copy its title.
+                    FrontendAction::Copy(row.title.clone(), "actions.copyWhat.windowTitle")
+                } else if m.shift && self.nav.page == Page::Processes {
                     FrontendAction::CopyDetails(row.key.clone())
                 } else if m.shift {
                     let Some(details) = self.cells_text(row, cx) else {
@@ -1948,6 +1989,17 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         match self.nav.page {
+            // A window comes to the front, as in Windows Task Manager.
+            Page::Processes if let Some((shown, owner)) = row.window() => {
+                let command = UiCommand::ControlProcessWindow {
+                    pid: owner.pid,
+                    create_time: owner.create_time.0,
+                    window: shown.handle,
+                    action: argus_core::app_windows::WindowAction::BringToFront,
+                    name: Some(row.title.clone()),
+                };
+                self.act(FrontendAction::Invoke(command), window, cx);
+            }
             Page::Processes => {
                 self.reveal_details();
                 cx.notify();

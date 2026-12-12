@@ -1006,3 +1006,14 @@ pub mod folder {
         Err(Failure)
     }
 }
+
+pub mod inspector {
+    pub fn query(request: argus_core::inspector::Request) -> argus_core::inspector::Report {
+        argus_core::inspector::Report {
+            request,
+            error: Some(argus_core::actions::ActionError::Failed),
+            incomplete: true,
+            ..Default::default()
+        }
+    }
+}

@@ -316,6 +316,10 @@ pub fn window_state() -> WindowState {
     WindowState::Shown
 }
 
+pub fn window_title(_window: &gpui_kit::Window) -> String {
+    argus_app::config::app_title()
+}
+
 pub fn flyout_open() -> bool {
     false
 }

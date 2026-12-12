@@ -25,6 +25,8 @@ mod handles;
 #[cfg(windows)]
 mod holders;
 #[cfg(windows)]
+pub mod inspector;
+#[cfg(windows)]
 mod install;
 #[cfg(windows)]
 mod layout;
@@ -139,6 +141,7 @@ pub fn run_mode() -> Option<i32> {
             }))
         }
         Some(handles::WORKER_ARG) if args.len() == 2 => Some(handles::worker(&args[1]) as i32),
+        Some(inspector::WORKER_ARG) if args.len() == 2 => Some(inspector::worker(&args[1]) as i32),
         Some(SERVICE_ARG) if args.len() == 1 => {
             argus_core::diagnostics::capture_helper_failures();
             Some(server::dispatch().map_or_else(|e| e as i32, |_| 0))
@@ -163,6 +166,7 @@ pub fn run_mode() -> Option<i32> {
             | REMOVE_ARG
             | REFRESH_ARG
             | handles::WORKER_ARG
+            | inspector::WORKER_ARG
             | driver::MANAGE_ARG
             | driver::REPLACE_ARG
             | driver::CLEANUP_ARG,

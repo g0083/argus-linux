@@ -16,7 +16,7 @@
 
 `argus-linux` は [Ray-lea/Argus](https://github.com/Ray-lea/Argus) (v0.8.0) の Linux 移植プロジェクトです。Rust + GPUI Kit による UI と履歴分析エンジンを活かしつつ、Windows 固有の情報取得 API・デスクトップホスト機能を Linux ネイティブ API（`/proc`、`/sys`、NVML、DRM/hwmon、`systemctl`、XDG autostart、Freedesktop アイコン + SVG ラスタライズ、`StatusNotifierItem` D-Bus トレイ、X11 ウィンドウ・グローバルホットキー制御、fontconfig、Vulkan/Wayland/X11）へ置き換えています。
 
-> **ブランチ**: Linux 移植の最新コードは `feat/linux-port` ブランチにあります。Ubuntu 24.04 LTS（GNOME / X11 & XWayland / NVIDIA RTX 4070）で実機検証済みです。
+> **ブランチ・アップストリーム同期**: Linux 移植の最新コードは `main` ブランチに統合済みです（アップストリーム `Ray-lea/Argus` の `acddf326` まで取り込み済み：アプリ別のウィンドウ一覧展開、16 項目の監視しきい値、バッテリー充放電電力、Wi-Fi 送受信リンク速度分離、最小ウィンドウサイズ 640x480 など）。Ubuntu 24.04 LTS（GNOME / X11 & XWayland / NVIDIA RTX 4070）で実機検証済みです。
 
 ## 移植ロードマップと進捗
 
@@ -25,7 +25,7 @@
 | **Phase 0** | クロスプラットフォーム分離（`argus-core`、`argus-service` スタブ、`argus-app`、`src-gpui` の Linux 向け platform/host/shell/fontconfig アダプタ） | 完了 |
 | **Phase 1** | `/proc`・`/sys` からの実機データ収集、Unix `flock` による履歴ロック、GPUI ネイティブビルド | 完了 |
 | **Phase 2** | プロセス操作（`SIGTERM`/`SIGKILL`/`SIGSTOP`/`SIGCONT`、ツリー終了、`setpriority`/nice）、プロセス詳細、`/proc/net/*` ネットワーク接続、`/proc/[pid]/fd` ファイルロック検出、NVIDIA NVML + AMD/Intel DRM GPU 監視、`/sys/class/hwmon` CPU 温度・ファンセンサー | 完了 |
-| **Phase 3** | PSS メモリ集計（`/proc/[pid]/smaps_rollup` + RSS フォールバック）、XDG `.desktop` + PNG/SVG（`resvg`）+ ラッパー起動アプリ対応アイコン解決、GUI アプリ/バックグラウンド分類（`x11rb` `_NET_CLIENT_LIST` + systemd `app.slice`）、ネイティブタイトルバー対応、`systemd` サービス管理、XDG スタートアップ管理、`StatusNotifierItem` D-Bus システムトレイ（CPU/メモリツールチップ付き）、X11 グローバルホットキー、デスクトップ通知、`.desktop` / `.deb` パッケージ化 | 完了 |
+| **Phase 3** | PSS メモリ集計（`/proc/[pid]/smaps_rollup` + RSS フォールバック）、XDG `.desktop` + PNG/SVG（`resvg`）+ ラッパー起動アプリ対応アイコン解決、GUI アプリ/バックグラウンド分類・X11 ウィンドウ一覧取得（`x11rb` `_NET_CLIENT_LIST` + `_NET_WM_NAME` + systemd `app.slice`）、ネイティブタイトルバー対応、`systemd` サービス管理、XDG スタートアップ管理、`StatusNotifierItem` D-Bus システムトレイ（CPU/メモリツールチップ付き）、X11 グローバルホットキー、デスクトップ通知、Ubuntu オレンジアイコン・`dev.argus.taskmanager` ドック紐付け、`.desktop` / `.deb` パッケージ化 | 完了 |
 
 ## Linux 移植の構成
 
@@ -56,7 +56,7 @@ sudo apt-get install -y \
 ### テストと起動
 
 ```bash
-git clone -b feat/linux-port https://github.com/g0083/argus-linux.git
+git clone https://github.com/g0083/argus-linux.git
 cd argus-linux
 
 # argus-core の Linux ユニットテストを実行（/proc・/sys 実機スナップショット含む）

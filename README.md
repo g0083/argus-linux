@@ -16,7 +16,7 @@
 
 `argus-linux` is a Linux port of [Ray-lea/Argus](https://github.com/Ray-lea/Argus) (v0.8.0). It preserves the Rust + GPUI Kit interface and core history/analytics engine while replacing Windows-specific telemetry and desktop host APIs with native Linux interfaces (`/proc`, `/sys`, NVML, DRM/hwmon, `systemctl`, XDG autostart, Freedesktop icons + SVG rasterization, `StatusNotifierItem` D-Bus tray, X11 window/hotkey controls, fontconfig, and Vulkan/Wayland/X11).
 
-> **Branch**: Active Linux port work is on `feat/linux-port`. Verified on Ubuntu 24.04 LTS (GNOME / X11 & XWayland / NVIDIA RTX 4070).
+> **Branch & Upstream Sync**: Active Linux port lives on `main` (synced with upstream `Ray-lea/Argus` through `acddf326`: expanded per-app taskbar window rows, 16 monitor thresholds, battery power readouts, separate Wi-Fi Rx/Tx link speeds, and 640x480 minimum window layout). Verified on Ubuntu 24.04 LTS (GNOME / X11 & XWayland / NVIDIA RTX 4070).
 
 ## Porting Status
 
@@ -25,7 +25,7 @@
 | **Phase 0** | Cross-platform gating (`argus-core`, `argus-service` stub, `argus-app`, `src-gpui` Linux platform/host/shell/fontconfig adapters) | Completed |
 | **Phase 1** | Live Linux system & process data collection (`/proc`, `/sys`), Unix `flock` watch/history store lock, native GPUI binary build | Completed |
 | **Phase 2** | Process control (`SIGTERM`/`SIGKILL`/`SIGSTOP`/`SIGCONT`, tree kill, `setpriority`/nice), process details, `/proc/net/*` connections, `/proc/[pid]/fd` file locks, NVIDIA NVML + AMD/Intel DRM GPU telemetry, `/sys/class/hwmon` CPU temp & fan sensors | Completed |
-| **Phase 3** | PSS process memory (`/proc/[pid]/smaps_rollup` with RSS fallback), XDG `.desktop` + PNG/SVG (`resvg`) + wrapper-app icon resolution, GUI app vs background grouping (`x11rb` `_NET_CLIENT_LIST` + systemd `app.slice`), native server-side titlebar handling, `systemd` services (`systemctl`), XDG autostart, `StatusNotifierItem` D-Bus tray with live CPU/Memory tooltip, X11 global hotkeys, desktop notifications, and Linux `.desktop` / `.deb` packaging | Completed |
+| **Phase 3** | PSS process memory (`/proc/[pid]/smaps_rollup` with RSS fallback), XDG `.desktop` + PNG/SVG (`resvg`) + wrapper-app icon resolution, GUI app vs background grouping (`x11rb` `_NET_CLIENT_LIST` + systemd `app.slice`), native server-side titlebar handling, `systemd` services (`systemctl`), XDG autostart, `StatusNotifierItem` D-Bus tray with live CPU/Memory tooltip, X11 global hotkeys, desktop notifications, Ubuntu-orange Linux icon, and `.desktop` / `.deb` packaging | Completed |
 
 ## Architecture (Linux Port)
 
@@ -56,7 +56,7 @@ sudo apt-get install -y \
 ### Test and Run
 
 ```bash
-git clone -b feat/linux-port https://github.com/g0083/argus-linux.git
+git clone https://github.com/g0083/argus-linux.git
 cd argus-linux
 
 # Run core Linux unit tests (includes live /proc & /sys snapshot test)

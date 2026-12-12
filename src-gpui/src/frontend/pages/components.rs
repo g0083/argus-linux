@@ -464,14 +464,12 @@ impl Desktop {
                 _ => String::new(),
             };
             let mut only = row(group.into(), group_title, detail, None);
-            // The battery is offered where there is one, or once chosen.
-            if group == "other"
-                && hardware.is_none_or(|h| h.batteries.is_empty())
-                && !chosen
-                    .iter()
-                    .any(|reading| reading.metric == Metric::Battery)
-            {
-                only.metrics.retain(|metric| *metric != Metric::Battery);
+            // Battery metrics are offered where there is a battery, or once chosen.
+            if group == "other" && hardware.is_none_or(|h| h.batteries.is_empty()) {
+                only.metrics.retain(|metric| {
+                    !matches!(metric, Metric::Battery | Metric::BatteryPower)
+                        || chosen.iter().any(|reading| reading.metric == *metric)
+                });
             }
             return vec![only];
         };
@@ -1494,7 +1492,11 @@ impl Desktop {
                             .bg(p.layer)
                             .overflow_hidden()
                             .p(px(8.))
-                            .child(self.desk_preview(style, window, cx)),
+                            // Cut short below on purpose (`DESK_PREVIEW`).
+                            .child(crate::frontend::crop::partly_shown(
+                                self.desk_preview(style, window, cx),
+                                point(false, true),
+                            )),
                     )
                     .child(style_caption(name, on, p))
                     // Where tests take hold of it.

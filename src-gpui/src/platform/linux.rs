@@ -38,6 +38,10 @@ pub(crate) fn process_window(_pid: u32) -> Option<argus_core::app_windows::Proce
     None
 }
 
+pub(crate) fn window_state(_handle: isize) -> Option<argus_core::app_windows::WindowState> {
+    None
+}
+
 pub(crate) fn start_window_picker(_host: &Host) {}
 
 pub(crate) fn cancel_window_picker(_host: &Host) {}

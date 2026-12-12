@@ -813,6 +813,8 @@ impl LinuxHardwareSource {
                 description: name,
                 kind,
                 link_speed,
+                receive_link_speed: link_speed,
+                transmit_link_speed: link_speed,
                 mac,
                 ipv4,
                 ipv6,

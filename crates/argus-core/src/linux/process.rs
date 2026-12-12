@@ -411,22 +411,22 @@ fn build_meta_lookup_key(
 }
 
 /// Queries the active X11/XWayland window manager (`_NET_CLIENT_LIST` +
-/// `_NET_WM_PID`) for PIDs that currently own top-level desktop windows.
+/// `_NET_WM_PID` + `_NET_WM_NAME`) for top-level desktop windows.
 #[cfg(target_os = "linux")]
-fn x11_window_owner_pids() -> HashSet<u32> {
+fn x11_taskbar_windows() -> Vec<crate::app_windows::TaskbarWindow> {
     use x11rb::connection::Connection;
     use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
     use x11rb::rust_connection::RustConnection;
 
-    let mut owners = HashSet::new();
+    let mut out = Vec::new();
     if std::env::var_os("DISPLAY").is_none_or(|d| d.is_empty()) {
-        return owners;
+        return out;
     }
     let Ok((conn, screen_num)) = RustConnection::connect(None) else {
-        return owners;
+        return out;
     };
     let Some(screen) = conn.setup().roots.get(screen_num) else {
-        return owners;
+        return out;
     };
     let root = screen.root;
 
@@ -437,7 +437,7 @@ fn x11_window_owner_pids() -> HashSet<u32> {
         .map(|r| r.atom)
         .ok_or(())
     else {
-        return owners;
+        return out;
     };
     let Ok(atom_pid) = conn
         .intern_atom(false, b"_NET_WM_PID")
@@ -446,8 +446,18 @@ fn x11_window_owner_pids() -> HashSet<u32> {
         .map(|r| r.atom)
         .ok_or(())
     else {
-        return owners;
+        return out;
     };
+    let atom_net_wm_name = conn
+        .intern_atom(false, b"_NET_WM_NAME")
+        .ok()
+        .and_then(|c| c.reply().ok())
+        .map(|r| r.atom);
+    let atom_utf8 = conn
+        .intern_atom(false, b"UTF8_STRING")
+        .ok()
+        .and_then(|c| c.reply().ok())
+        .map(|r| r.atom);
     let atom_wtype = conn
         .intern_atom(false, b"_NET_WM_WINDOW_TYPE")
         .ok()
@@ -468,10 +478,10 @@ fn x11_window_owner_pids() -> HashSet<u32> {
         .get_property(false, root, atom_clients, AtomEnum::WINDOW, 0, 1024)
         .map(|c| c.reply().ok())
     else {
-        return owners;
+        return out;
     };
     let Some(windows) = reply.value32() else {
-        return owners;
+        return out;
     };
 
     for wid in windows {
@@ -498,16 +508,37 @@ fn x11_window_owner_pids() -> HashSet<u32> {
             && let Some(pid) = pid_reply.value32().and_then(|mut it| it.next())
             && pid > 0
         {
-            owners.insert(pid);
+            let title = atom_net_wm_name
+                .zip(atom_utf8)
+                .and_then(|(name_atom, utf8_atom)| {
+                    conn.get_property(false, wid, name_atom, utf8_atom, 0, 256)
+                        .ok()
+                        .and_then(|c| c.reply().ok())
+                        .filter(|r| !r.value.is_empty())
+                        .map(|r| String::from_utf8_lossy(&r.value).trim().to_string())
+                })
+                .or_else(|| {
+                    conn.get_property(false, wid, AtomEnum::WM_NAME, AtomEnum::STRING, 0, 256)
+                        .ok()
+                        .and_then(|c| c.reply().ok())
+                        .filter(|r| !r.value.is_empty())
+                        .map(|r| String::from_utf8_lossy(&r.value).trim().to_string())
+                })
+                .unwrap_or_default();
+            out.push(crate::app_windows::TaskbarWindow {
+                pid,
+                handle: wid as isize,
+                title: Arc::from(title),
+            });
         }
     }
 
-    owners
+    out
 }
 
 #[cfg(not(target_os = "linux"))]
-fn x11_window_owner_pids() -> HashSet<u32> {
-    HashSet::new()
+fn x11_taskbar_windows() -> Vec<crate::app_windows::TaskbarWindow> {
+    Vec::new()
 }
 
 #[derive(Clone)]
@@ -809,14 +840,19 @@ impl ProcessSource for LinuxProcessSource {
         None
     }
 
-    fn app_window_owners(&self) -> HashSet<u32> {
-        let mut owners = x11_window_owner_pids();
+    fn taskbar_windows(&self) -> Vec<crate::app_windows::TaskbarWindow> {
+        let mut windows = x11_taskbar_windows();
+        let seen_pids: HashSet<u32> = windows.iter().map(|w| w.pid).collect();
         for (&pid, cached) in &self.meta_cache {
-            if cached.in_app_scope {
-                owners.insert(pid);
+            if cached.in_app_scope && !seen_pids.contains(&pid) {
+                windows.push(crate::app_windows::TaskbarWindow {
+                    pid,
+                    handle: 0,
+                    title: Arc::from(""),
+                });
             }
         }
-        owners
+        windows
     }
 }
 
