@@ -48,6 +48,8 @@ jobs:
         run: cargo test --lib -p argus-core --locked
 
       - name: Build release binary
+        env:
+          ARGUS_BUILD_METADATA: ""
         run: cargo build --release -p argus --bin argus --locked
 
       - name: Package .deb and .tar.gz artifacts

@@ -6,7 +6,40 @@ umask 0022
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
-BINARY_PATH="${1:-$REPO_ROOT/target/release/argus}"
+BINARY_PATH=""
+OUT_DIR="$REPO_ROOT/target/package"
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --binary)
+            BINARY_PATH="$2"
+            shift 2
+            ;;
+        --output)
+            OUT_DIR="$2"
+            shift 2
+            ;;
+        -h|--help)
+            echo "Usage: $0 [--binary PATH] [--output DIR] [BINARY_PATH]"
+            exit 0
+            ;;
+        --*)
+            echo "Unknown option: $1" >&2
+            exit 1
+            ;;
+        *)
+            if [[ -z "$BINARY_PATH" ]]; then
+                BINARY_PATH="$1"
+                shift
+            else
+                echo "Unexpected argument: $1" >&2
+                exit 1
+            fi
+            ;;
+    esac
+done
+
+BINARY_PATH="${BINARY_PATH:-$REPO_ROOT/target/release/argus}"
 if [[ ! -x "$BINARY_PATH" ]]; then
     if [[ -x "$REPO_ROOT/target/debug/argus" ]]; then
         BINARY_PATH="$REPO_ROOT/target/debug/argus"
@@ -45,7 +78,6 @@ Description: Native GPU-accelerated Linux task manager and system monitor
  systemd service control, XDG startup management, and StatusNotifierItem tray.
 EOF
 
-OUT_DIR="$REPO_ROOT/target/package"
 mkdir -p "$OUT_DIR"
 OUT_DEB="$OUT_DIR/argus_${VERSION}_${ARCH}.deb"
 dpkg-deb --build --root-owner-group "$PKG_ROOT" "$OUT_DEB"
